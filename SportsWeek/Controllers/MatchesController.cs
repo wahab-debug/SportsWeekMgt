@@ -1,667 +1,253 @@
-﻿using SportsWeek.Models;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Web.Http;
+using SportsWeek.Infrastructure;
+using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
 {
-    public class MatchesController : ApiController
+    public class MatchesController : SportsApiController
     {
-        SportsWeekdbEntities db = new SportsWeekdbEntities();
-        //get matches schedules of a sport between teams based on name
-        [HttpGet]
-        public HttpResponseMessage getMatches(string sportName)
+        private const string Undecided = "Yet to Decide";
+
+        private object MatchList(IQueryable<Fixture> fixtures)
         {
-            try
-            {
-                // Retrieve the sport object based on the sport name
-                var sport = db.Sports.FirstOrDefault(s => s.game == sportName);
-                var latestSession = db.Sessions.OrderByDescending(s => s.end_date).FirstOrDefault();
-                if (sport == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "Sport not found.");
-                }
-
-                // Query for the relevant fixtures based on the sport name
-                var fixturesQuery =
-                from f in db.Fixtures
-                join t1 in db.Teams on f.team1_id equals t1.teamid into t1Teams
-                from t1 in t1Teams.DefaultIfEmpty()
-                join t2 in db.Teams on f.team2_id equals t2.teamid into t2Teams
-                from t2 in t2Teams.DefaultIfEmpty()
-                join ss in db.SessionSports on f.sessionSport_id equals ss.id
-                join s in db.Sports on ss.sports_id equals s.id
-                where s.game == sportName 
-                select new
-                {
-                    fixture_id = f.id,
-                    team1_name = f.team1_id == null ? "Yet to Decide" : (t1 != null ? t1.Tname : "Yet to Decide"),
-                    team2_name = f.team2_id == null ? "Yet to Decide" : (t2 != null ? t2.Tname : "Yet to Decide"),
-                    team1_id = f.team1_id,
-                    team2_id = f.team2_id,
-                    matchDate = f.matchDate,
-                    venue = f.venue,
-                    winner_id = f.winner_id,
-                    match_type = f.match_type,
-                    sport_name = s.game,
-                    sport_type = s.game_type
-                };
-
-                // Execute the query and get the results
-                var results = fixturesQuery.ToList();
-
-                // Return the match list as a response
-                return Request.CreateResponse(HttpStatusCode.OK, results);
-            }
-            catch (Exception ex)
-            {
-                // Handle any unexpected errors
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, "An error occurred: " + ex.Message);
-            }
-        }
-        
-        //set matches of a sport by creating complete schedule
-        public HttpResponseMessage setSchedule(string EmRegNo, Fixture[] fixture) 
-        {
-            try 
-            {
-                // Get the latest session with manager id provoded bt frontend
-                var eventManager = db.Users.FirstOrDefault(u => u.registration_no == EmRegNo);
-
-                var latestSessionwithEM = db.SessionSports
-                                      .Where(ss => ss.managed_by == eventManager.id)
-                                      .OrderByDescending(ss => ss.session_id)
-                                      .FirstOrDefault();
-
-                // Add fixtures to the database
-                foreach (var f in fixture)
-                {
-                    // Create a new Fixture object and set its properties
-                    var newFixture = new Fixture
+            return (from f in fixtures
+                    join t1 in db.Teams on f.team1_id equals (int?)t1.teamid into t1Teams
+                    from t1 in t1Teams.DefaultIfEmpty()
+                    join t2 in db.Teams on f.team2_id equals (int?)t2.teamid into t2Teams
+                    from t2 in t2Teams.DefaultIfEmpty()
+                    orderby f.matchDate, f.id
+                    select new
                     {
-                        team1_id = f.team1_id,
-                        team2_id = f.team2_id,
-                        matchDate = f.matchDate,
-                        venue = f.venue,
-                        match_type = f.match_type,
-                        winner_id = f.winner_id,   // Assuming winner_id is set, can be null if unknown
-                        sessionSport_id = latestSessionwithEM.id  // Link to the latest session
-                    };
-
-                    // Add the new fixture to the Fixtures table
-                    db.Fixtures.Add(newFixture);
-                };
-
-                db.SaveChanges();
-
-                return Request.CreateResponse(HttpStatusCode.OK);
-            }
-            catch (Exception e) 
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, e.Message);
-            }
-        }
-        //get all match schedules that are not filled yet where id is null for teams
-        [HttpGet]
-        public HttpResponseMessage AllScheduledFixtures(string emRegNo)
-        {
-            try
-            {
-
-                var eventManager = db.Users.FirstOrDefault(u => u.registration_no == emRegNo);
-
-
-                var latestSession = db.Sessions.OrderByDescending(s => s.end_date).FirstOrDefault();
-
-                var sessionsport = db.SessionSports
-                    .FirstOrDefault(ss => ss.managed_by == eventManager.id && ss.session_id == latestSession.id);
-
-                var unresolvedFixtures = db.Fixtures
-                    .Select(f => new
-                    {
-                        f.id,
+                        fixture_id = f.id,
+                        team1_name = t1.Tname ?? Undecided,
+                        team2_name = t2.Tname ?? Undecided,
                         f.team1_id,
                         f.team2_id,
                         f.matchDate,
                         f.venue,
-                        f.sessionSport_id,
+                        f.winner_id,
                         f.match_type,
-                        f.winner_id
-                    })
-                    .Where(f => f.winner_id == null && f.sessionSport_id == sessionsport.id)
-                    .ToList();
-
-
-                return Request.CreateResponse(HttpStatusCode.OK, unresolvedFixtures);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, "An unexpected error occurred: " + ex.Message);
-            }
+                        sport_name = f.SessionSport.Sport.game,
+                        sport_type = f.SessionSport.Sport.game_type
+                    }).ToList();
         }
-        //update names of teams in schedule
-        [HttpPut]
-        public HttpResponseMessage UpdateFixture(Fixture[] fixtures)
+
+        //get match schedules of a sport in the current session
+        [HttpGet, AllowAnonymous]
+        public HttpResponseMessage getMatches(string sportName)
         {
-            try
-            {
-                foreach (var fixture in fixtures)
-                {
-                    // Fetch team1_id and team2_id based on team names
-                    var team1 = db.Teams
-                                     .Where(t => t.teamid == fixture.team1_id) // Assuming fixture has team1Name
-                                     .FirstOrDefault();
-
-                    var team2 = db.Teams
-                                     .Where(t => t.teamid == fixture.team2_id) // Assuming fixture has team2Name
-                                     .FirstOrDefault();
-
-                    // Fetch the fixture from the database by fixture id
-                    var fixtureToUpdate = db.Fixtures
-                                             .FirstOrDefault(f => f.id == fixture.id); // Assuming fixture has id
-
-                    if (team1 != null && team2 != null && fixtureToUpdate != null)
-                    {
-                        // Update team1_id, team2_id, and set winner_id to 0
-                        fixtureToUpdate.team1_id = team1.teamid;
-                        fixtureToUpdate.team2_id = team2.teamid;
-
-                        // Save changes for the current fixture
-                        db.SaveChanges();
-                    }
-                }
-
-                return Request.CreateResponse(HttpStatusCode.OK, "Fixtures updated successfully.");
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
-        }
-        //make winner id 0 so that front end show that match is being played
-        [HttpPut]
-        public HttpResponseMessage startMatch(int fixtureId) 
-        {
-            try 
-            {
-                var fixture = db.Fixtures.Where(s=>s.id == fixtureId).FirstOrDefault();
-                if (fixture.winner_id == null) {
-                    fixture.winner_id = 0;
-                }
-                db.SaveChanges();
-                return Request.CreateResponse(HttpStatusCode.OK);
-            }
-            catch (Exception ex) 
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError,ex.Message);
-            }
+            var session = CurrentSession();
+            if (session == null) return Fail(HttpStatusCode.NotFound, "No session found.");
+            return Success(MatchList(db.Fixtures.Where(f =>
+                f.SessionSport.session_id == session.id && f.SessionSport.Sport.game == sportName)));
         }
 
-        [HttpGet]
+        //get match schedules of a sport in any session (an empty list when nothing is scheduled yet)
+        [HttpGet, AllowAnonymous]
         public HttpResponseMessage getMatchesbySessionSport(int sessionSportID)
         {
-            try
+            return Success(MatchList(db.Fixtures.Where(f => f.sessionSport_id == sessionSportID)));
+        }
+
+        //set matches of the sport run by the logged-in event manager
+        [HttpPost, Authorize(Roles = Staff)]
+        public HttpResponseMessage setSchedule(Fixture[] fixture)
+        {
+            var managed = ManagedSport();
+            if (managed == null) return Fail(HttpStatusCode.NotFound, "No sport assigned yet");
+            if (fixture == null || fixture.Length == 0) return Fail(HttpStatusCode.BadRequest, "Add at least one match.");
+
+            var approved = ApprovedTeamIds(managed);
+            foreach (var f in fixture)
             {
-                var fixturesQuery =
-                from f in db.Fixtures
-                join t1 in db.Teams on f.team1_id equals t1.teamid into t1Teams
-                from t1 in t1Teams.DefaultIfEmpty()
-                join t2 in db.Teams on f.team2_id equals t2.teamid into t2Teams
-                from t2 in t2Teams.DefaultIfEmpty()
-                join ss in db.SessionSports on f.sessionSport_id equals ss.id
-                join s in db.Sports on ss.sports_id equals s.id
-                where ss.id == sessionSportID
-                select new
+                var error = f == null ? "Match details are required." : CheckTeams(f.team1_id, f.team2_id, approved);
+                if (error == null && f.matchDate == null) error = "Match date is required.";
+                if (error == null && (string.IsNullOrWhiteSpace(f.venue) || f.venue.Length > 50)) error = "Venue is required (50 characters at most).";
+                if (error == null && (string.IsNullOrWhiteSpace(f.match_type) || f.match_type.Length > 30)) error = "Match type is required.";
+                if (error != null) return Fail(HttpStatusCode.BadRequest, error);
+
+                db.Fixtures.Add(new Fixture
                 {
-                    fixture_id = f.id,
-                    team1_name = f.team1_id == null ? "Yet to Decide" : (t1 != null ? t1.Tname : "Yet to Decide"),
-                    team2_name = f.team2_id == null ? "Yet to Decide" : (t2 != null ? t2.Tname : "Yet to Decide"),
                     team1_id = f.team1_id,
                     team2_id = f.team2_id,
                     matchDate = f.matchDate,
-                    venue = f.venue,
-                    winner_id = f.winner_id,
-                    match_type = f.match_type,
-                    sport_name = s.game,
-                    sport_type = s.game_type
-                };
-
-                // Execute the query and get the results
-                var results = fixturesQuery.ToList();
-                if (results.Count == 0) {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No schedules found");
-                }
-
-                // Return the match list as a response
-                return Request.CreateResponse(HttpStatusCode.OK, results);
+                    venue = f.venue.Trim(),
+                    match_type = Rounds.Normalize(f.match_type),
+                    sessionSport_id = managed.id
+                });
             }
-            catch (Exception ex)
-            {
-                // Handle any unexpected errors
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, "An error occurred: " + ex.Message);
-            }
+            db.SaveChanges();
+            return Request.CreateResponse(HttpStatusCode.OK);
         }
-        //auto schedule create
-        [HttpPut]
-        public HttpResponseMessage AutoupdateFixtures(int userid)
+
+        //matches of the logged-in event manager that have not started yet
+        [HttpGet, Authorize(Roles = Staff)]
+        public HttpResponseMessage AllScheduledFixtures()
         {
-            try
-            {
-                if (userid < 0)
-                {
-                    return Request.CreateResponse(HttpStatusCode.Conflict);
-                }
-
-                // Get the latest session and session sport managed by the user
-                var latestSession = db.Sessions.OrderByDescending(s => s.start_date).FirstOrDefault();
-                if (latestSession == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No session found.");
-                }
-
-                var sessionSport = db.SessionSports
-                                     .FirstOrDefault(s => s.session_id == latestSession.id && s.managed_by == userid);
-                if (sessionSport == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No session sport found for the given user.");
-                }
-
-                // Define the rounds in descending order (from Final to League Match)
-                var rounds = new[]
-                {
-                    new { RoundName = "Final", ExpectedCount = 1, NextRound = "", NextRoundMatches = 0 },
-                    new { RoundName = "Semi Final", ExpectedCount = 2, NextRound = "Final", NextRoundMatches = 1 },
-                    new { RoundName = "Quarter Final", ExpectedCount = 4, NextRound = "Semi Final", NextRoundMatches = 2 },
-                    new { RoundName = "League Match 2", ExpectedCount = 8, NextRound = "Quarter Final", NextRoundMatches = 4 },
-                    new { RoundName = "League Match", ExpectedCount = 16, NextRound = "League Match 2", NextRoundMatches = 8 }
-                };
-
-                List<int?> winnerTeams = null;
-
-                foreach (var round in rounds)
-                {
-                    // Get fixtures of the current round
-                    var fixtures = db.Fixtures
-                                     .Where(f => f.sessionSport_id == sessionSport.id && f.match_type == round.RoundName)
-                                     .ToList();
-
-                    // Ensure the expected number of matches exist
-                    if (fixtures.Count == round.ExpectedCount && fixtures.All(f => f.winner_id != null))
-                    {
-                        // Collect winner teams from this round
-                        winnerTeams = fixtures.Select(f => f.winner_id).ToList();
-
-                        // Check if there is a next round
-                        if (!string.IsNullOrEmpty(round.NextRound))
-                        {
-                            // Get the fixtures of the next round
-                            var nextRoundFixtures = db.Fixtures
-                                                      .Where(f => f.sessionSport_id == sessionSport.id && f.match_type == round.NextRound)
-                                                      .OrderBy(f => f.id)
-                                                      .ToList();
-
-                            // Ensure there are enough winners to form pairs for the next round
-                            if (winnerTeams.Count >= round.NextRoundMatches * 2)
-                            {
-                                if (nextRoundFixtures.Count == round.NextRoundMatches)
-                                {
-                                    for (int i = 0; i < round.NextRoundMatches; i++)
-                                    {
-                                        nextRoundFixtures[i].team1_id = winnerTeams[i * 2];
-                                        nextRoundFixtures[i].team2_id = winnerTeams[i * 2 + 1];
-                                    }
-
-                                    // Save updates to the database
-                                    db.SaveChanges();
-                                }
-                            }
-                            else
-                            {
-                                return Request.CreateResponse(HttpStatusCode.BadRequest, $"Not enough winner teams to populate {round.NextRound} fixtures.");
-                            }
-                        }
-
-                        break; // Stop checking further rounds once a completed round is found
-                    }
-                }
-
-                if (winnerTeams == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound);
-                }
-
-                return Request.CreateResponse(HttpStatusCode.OK);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            var managed = ManagedSport();
+            if (managed == null) return Fail(HttpStatusCode.NotFound, "No sport assigned yet");
+            return Success(db.Fixtures
+                .Where(f => f.winner_id == null && f.sessionSport_id == managed.id)
+                .OrderBy(f => f.matchDate).ThenBy(f => f.id)
+                .Select(f => new { f.id, f.team1_id, f.team2_id, f.matchDate, f.venue, f.sessionSport_id, f.match_type, f.winner_id })
+                .ToList());
         }
-        //not complete just first round
-        [HttpPost]
-        public HttpResponseMessage AutocreateFixtures(int userid, int sessionSportId, string venue)
+
+        //set the teams of matches that have not started yet
+        [HttpPut, Authorize(Roles = Staff)]
+        public HttpResponseMessage UpdateFixture(Fixture[] fixtures)
         {
-            try
+            if (fixtures == null || fixtures.Length == 0) return Fail(HttpStatusCode.BadRequest, "Select at least one match.");
+            foreach (var input in fixtures)
             {
-                if (userid < 0)
+                var fixture = input == null ? null : db.Fixtures.FirstOrDefault(f => f.id == input.id);
+                if (fixture == null) return Fail(HttpStatusCode.NotFound, "Match not found.");
+                if (!CanManage(fixture.sessionSport_id)) return Fail(HttpStatusCode.Forbidden, "You do not manage this match.");
+                if (fixture.winner_id != null) return Fail(HttpStatusCode.Conflict, "The teams of a started match cannot be changed.");
+                if (input.team1_id == null || input.team2_id == null) return Fail(HttpStatusCode.BadRequest, "Select both teams.");
+                var error = CheckTeams(input.team1_id, input.team2_id, ApprovedTeamIds(fixture.SessionSport));
+                if (error != null) return Fail(HttpStatusCode.BadRequest, error);
+
+                fixture.team1_id = input.team1_id;
+                fixture.team2_id = input.team2_id;
+            }
+            db.SaveChanges();
+            return Success("Fixtures updated successfully.");
+        }
+
+        //make winner id 0 so that front end show that match is being played
+        [HttpPut, Authorize(Roles = Staff)]
+        public HttpResponseMessage startMatch(int fixtureId)
+        {
+            Fixture fixture;
+            var error = LoadOpenMatch(fixtureId, out fixture, mustBeStarted: false);
+            if (error != null) return error;
+            if (fixture.winner_id == null)
+            {
+                fixture.winner_id = MatchResult.InProgress;
+                db.SaveChanges();
+            }
+            return Request.CreateResponse(HttpStatusCode.OK);
+        }
+
+        //put the winners of the latest finished round into the empty matches of the next round
+        [HttpPut, Authorize(Roles = Staff)]
+        public HttpResponseMessage AutoupdateFixtures()
+        {
+            var managed = ManagedSport();
+            if (managed == null) return Fail(HttpStatusCode.NotFound, "No sport assigned yet");
+
+            var all = db.Fixtures.Where(f => f.sessionSport_id == managed.id).OrderBy(f => f.id).ToList();
+            foreach (var round in Rounds.FeedersLatestFirst)
+            {
+                var played = all.Where(f => Rounds.Normalize(f.match_type) == round).ToList();
+                if (played.Count == 0 || !played.All(f => MatchResult.HasEnded(f.winner_id))) continue;
+
+                var nextRound = Rounds.Next(round);
+                var next = all.Where(f => Rounds.Normalize(f.match_type) == nextRound).ToList();
+                var winners = played.Where(f => MatchResult.HasWinner(f.winner_id)).Select(f => f.winner_id).ToList();
+                if (winners.Count != played.Count)
                 {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Invalid user ID.");
+                    return Fail(HttpStatusCode.Conflict, "A " + round + " match has no winner, so the next round cannot be filled.");
                 }
-
-                // Retrieve the session sport managed by the user
-                var sessionSport = db.SessionSports.FirstOrDefault(s => s.id == sessionSportId && s.managed_by == userid);
-                if (sessionSport == null)
+                if (next.Count * 2 != winners.Count)
                 {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "Session sport not found or user is not authorized.");
+                    return Fail(HttpStatusCode.Conflict, "The " + nextRound + " needs " + winners.Count / 2 + " match(es), but " + next.Count + " are scheduled.");
                 }
-
-                // Get all teams under this session sport
-                var teams = db.Teams
-                    .Where(t => t.session_id == sessionSport.session_id && t.sport_id == sessionSport.sports_id)
-                    .ToList();
-                int teamCount = teams.Count;
-
-                // Validate team count
-                if (!new[] { 4, 8, 16, 32 }.Contains(teamCount))
+                if (next.Any(f => f.team1_id != null || f.team2_id != null || f.winner_id != null))
                 {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Fixtures can only be created for 4, 8, 16, or 32 teams.");
+                    return Fail(HttpStatusCode.Conflict, "The " + nextRound + " teams are already set.");
                 }
-
-                // Determine initial round configuration
-                string initialRound;
-                int expectedMatches;
-                switch (teamCount)
+                for (var i = 0; i < next.Count; i++)
                 {
-                    case 4:
-                        initialRound = "Semi Final";
-                        expectedMatches = 2;
-                        break;
-                    case 8:
-                        initialRound = "Quarter Final";
-                        expectedMatches = 4;
-                        break;
-                    case 16:
-                        initialRound = "League Match 2";
-                        expectedMatches = 8;
-                        break;
-                    case 32:
-                        initialRound = "League Match";
-                        expectedMatches = 16;
-                        break;
-                    default:
-                        return Request.CreateResponse(HttpStatusCode.BadRequest, "Invalid team count.");
+                    next[i].team1_id = winners[i * 2];
+                    next[i].team2_id = winners[i * 2 + 1];
                 }
+                db.SaveChanges();
+                return Success(nextRound + " teams are set.");
+            }
+            return Fail(HttpStatusCode.NotFound, "No round is finished yet.");
+        }
 
-                // Check if fixtures for this round already exist
-                var existingFixtures = db.Fixtures
-                    .Any(f => f.sessionSport_id == sessionSportId && f.match_type == initialRound);
-                if (existingFixtures)
+        //create the first round only, without dates
+        [HttpPost, Authorize(Roles = Staff)]
+        public HttpResponseMessage AutocreateFixtures(int sessionSportId, string venue)
+        {
+            return CreateBracket(sessionSportId, venue, null, firstRoundOnly: true);
+        }
+
+        //create all rounds, without dates
+        [HttpPost, Authorize(Roles = Staff)]
+        public HttpResponseMessage AutocreateFixture(int sessionSportId, string venue)
+        {
+            return CreateBracket(sessionSportId, venue, null, firstRoundOnly: false);
+        }
+
+        //create all rounds, with a match every 40 minutes
+        [HttpPost, Authorize(Roles = Staff)]
+        public HttpResponseMessage AutocreateFixtureswithTime(int sessionSportId, string venue, DateTime initialDateTime)
+        {
+            return CreateBracket(sessionSportId, venue, initialDateTime, firstRoundOnly: false);
+        }
+
+        private HttpResponseMessage CreateBracket(int sessionSportId, string venue, DateTime? start, bool firstRoundOnly)
+        {
+            if (!CanManage(sessionSportId)) return Fail(HttpStatusCode.Forbidden, "You do not manage this sport.");
+            if (string.IsNullOrWhiteSpace(venue) || venue.Length > 50) return Fail(HttpStatusCode.BadRequest, "Venue is required (50 characters at most).");
+            var sessionSport = db.SessionSports.FirstOrDefault(s => s.id == sessionSportId);
+            if (sessionSport == null) return Fail(HttpStatusCode.NotFound, "Sport not found.");
+            if (db.Fixtures.Any(f => f.sessionSport_id == sessionSportId)) return Fail(HttpStatusCode.Conflict, "Matches already exist for this sport.");
+
+            var random = new Random();
+            var teams = ApprovedTeamIds(sessionSport).OrderBy(t => random.Next()).ToList();
+            var rounds = Rounds.Bracket(teams.Count);
+            if (rounds == null)
+            {
+                return Fail(HttpStatusCode.BadRequest, "A knock-out schedule needs 4, 8, 16 or 32 approved teams. There are " + teams.Count + ".");
+            }
+
+            var created = 0;
+            foreach (var round in firstRoundOnly ? rounds.Take(1) : rounds)
+            {
+                for (var i = 0; i < round.Value; i++)
                 {
-                    return Request.CreateResponse(HttpStatusCode.Conflict, $"Fixtures for {initialRound} already exist.");
-                }
-
-                // Shuffle teams to randomize matchups
-                var shuffledTeams = teams.OrderBy(t => Guid.NewGuid()).ToList();
-
-                // Create fixtures for each pair of teams
-                for (int i = 0; i < expectedMatches; i++)
-                {
-                    int team1Index = i * 2;
-                    int team2Index = i * 2 + 1;
-
-                    var team1 = shuffledTeams[team1Index];
-                    var team2 = shuffledTeams[team2Index];
-
-                    Fixture fixture = new Fixture
+                    var isFirstRound = round.Key == rounds[0].Key;
+                    db.Fixtures.Add(new Fixture
                     {
-                        team1_id = team1.teamid,
-                        team2_id = team2.teamid,
-                        match_type = initialRound,
+                        match_type = round.Key,
                         sessionSport_id = sessionSportId,
-                        matchDate = null,
-                        venue = venue,
-                        winner_id = null
-                    };
-
-                    db.Fixtures.Add(fixture);
+                        venue = venue.Trim(),
+                        matchDate = start == null ? (DateTime?)null : start.Value.AddMinutes(40 * created),
+                        team1_id = isFirstRound ? teams[i * 2] : (int?)null,
+                        team2_id = isFirstRound ? teams[i * 2 + 1] : (int?)null
+                    });
+                    created++;
                 }
-
+                // Saved round by round so ids follow the order of play, which AutoupdateFixtures relies on.
                 db.SaveChanges();
-
-                return Request.CreateResponse(HttpStatusCode.OK, "Fixtures created successfully.");
             }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            return Success("Created " + created + " matches.");
         }
-        //complete create fixture automattically ithout time interval
-        [HttpPost]
-        public HttpResponseMessage AutocreateFixture(int userid, int sessionSportId, string venue)
+
+        private List<int> ApprovedTeamIds(SessionSport sport)
         {
-            try
-            {
-                if (userid < 0)
-                {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Invalid user ID.");
-                }
-
-                // Verify user manages the session sport
-                var sessionSport = db.SessionSports.FirstOrDefault(s => s.id == sessionSportId && s.managed_by == userid);
-                if (sessionSport == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "Session sport not found or unauthorized.");
-                }
-
-                // Get teams for the session sport
-                var teams = db.Teams
-                    .Where(t => t.session_id == sessionSport.session_id && t.sport_id == sessionSport.sports_id)
-                    .ToList();
-                int teamCount = teams.Count;
-
-                // Validate team count
-                if (!new[] { 4, 8, 16, 32 }.Contains(teamCount))
-                {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Fixtures require 4, 8, 16, or 32 teams.");
-                }
-
-                // Define all rounds based on team count
-                List<(string RoundName, int Matches)> rounds = new List<(string, int)>();
-                switch (teamCount)
-                {
-                    case 4:
-                        rounds.Add(("Semi Final", 2));
-                        rounds.Add(("Final", 1));
-                        break;
-                    case 8:
-                        rounds.Add(("Quarter Final", 4));
-                        rounds.Add(("Semi Final", 2));
-                        rounds.Add(("Final", 1));
-                        break;
-                    case 16:
-                        rounds.Add(("League Match 2", 8));
-                        rounds.Add(("Quarter Final", 4));
-                        rounds.Add(("Semi Final", 2));
-                        rounds.Add(("Final", 1));
-                        break;
-                    case 32:
-                        rounds.Add(("League Match", 16));
-                        rounds.Add(("League Match 2", 8));
-                        rounds.Add(("Quarter Final", 4));
-                        rounds.Add(("Semi Final", 2));
-                        rounds.Add(("Final", 1));
-                        break;
-                }
-
-                // Check for existing fixtures in any of the rounds
-                var existingRoundNames = rounds.Select(r => r.RoundName).ToList();
-                bool hasExistingFixtures = db.Fixtures
-                    .Any(f => f.sessionSport_id == sessionSportId && existingRoundNames.Contains(f.match_type));
-                if (hasExistingFixtures)
-                {
-                    return Request.CreateResponse(HttpStatusCode.Conflict, "Fixtures already exist for these rounds.");
-                }
-
-                // Shuffle teams for the first round
-                var shuffledTeams = teams.OrderBy(t => Guid.NewGuid()).ToList();
-
-                // Generate fixtures for all rounds
-                foreach (var round in rounds)
-                {
-                    bool isFirstRound = (round == rounds[0]); // Check if it's the first round
-
-                    for (int i = 0; i < round.Matches; i++)
-                    {
-                        Fixture fixture = new Fixture
-                        {
-                            match_type = round.RoundName,
-                            sessionSport_id = sessionSportId,
-                            venue = venue,
-                            matchDate = null,
-                            winner_id = null
-                        };
-
-                        // Assign teams only for the first round
-                        if (isFirstRound)
-                        {
-                            int team1Index = i * 2;
-                            int team2Index = i * 2 + 1;
-
-                            fixture.team1_id = shuffledTeams[team1Index].teamid;
-                            fixture.team2_id = shuffledTeams[team2Index].teamid;
-                        }
-                        else
-                        {
-                            // Subsequent rounds: teams are null initially
-                            fixture.team1_id = null;
-                            fixture.team2_id = null;
-                        }
-
-                        db.Fixtures.Add(fixture);
-                    }
-                }
-
-                db.SaveChanges();
-                return Request.CreateResponse(HttpStatusCode.OK, "All fixtures created successfully.");
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            return db.Teams.Where(t => t.session_id == sport.session_id && t.sport_id == sport.sports_id && t.teamStatus == 1)
+                .Select(t => t.teamid).ToList();
         }
-        //complete create fixture automattically with 40 time interval of each match
-        [HttpPost]
-        public HttpResponseMessage AutocreateFixtureswithTime(int userid, int sessionSportId, string venue, DateTime initialDateTime)
+
+        private static string CheckTeams(int? team1, int? team2, List<int> approved)
         {
-            try
+            if (team1 != null && team1 == team2) return "A team cannot play against itself.";
+            if ((team1 != null && !approved.Contains(team1.Value)) || (team2 != null && !approved.Contains(team2.Value)))
             {
-                // Validate parameters
-                if (userid < 0)
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Invalid user ID.");
-
-                if (initialDateTime == default(DateTime))
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Valid initial date/time required.");
-
-                // Verify session sport management
-                var sessionSport = db.SessionSports.FirstOrDefault(s =>
-                    s.id == sessionSportId &&
-                    s.managed_by == userid);
-
-                if (sessionSport == null)
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "Session sport not found or unauthorized.");
-
-                // Get teams and validate count
-                var teams = db.Teams
-                    .Where(t => t.session_id == sessionSport.session_id &&
-                                t.sport_id == sessionSport.sports_id)
-                    .ToList();
-
-                int teamCount = teams.Count;
-                var validCounts = new[] { 4, 8, 16, 32 };
-                if (!validCounts.Contains(teamCount))
-                    return Request.CreateResponse(HttpStatusCode.BadRequest,
-                        $"Requires {string.Join(", ", validCounts)} teams.");
-
-                // Define tournament structure
-                var rounds = new List<(string Name, int Matches)>();
-                switch (teamCount)
-                {
-                    case 4:
-                        rounds.Add(("Semi Final", 2));
-                        rounds.Add(("Final", 1));
-                        break;
-                    case 8:
-                        rounds.Add(("Quarter Final", 4));
-                        rounds.Add(("Semi Final", 2));
-                        rounds.Add(("Final", 1));
-                        break;
-                    case 16:
-                        rounds.Add(("Round of 16", 8));
-                        rounds.Add(("Quarter Final", 4));
-                        rounds.Add(("Semi Final", 2));
-                        rounds.Add(("Final", 1));
-                        break;
-                    case 32:
-                        rounds.Add(("Round of 32", 16));
-                        rounds.Add(("Round of 16", 8));
-                        rounds.Add(("Quarter Final", 4));
-                        rounds.Add(("Semi Final", 2));
-                        rounds.Add(("Final", 1));
-                        break;
-                }
-
-                // Check existing fixtures
-                if (db.Fixtures.Any(f =>
-                    f.sessionSport_id == sessionSportId &&
-                    rounds.Select(r => r.Name).Contains(f.match_type)))
-                    return Request.CreateResponse(HttpStatusCode.Conflict, "Fixtures already exist.");
-
-                // Prepare team pairings for first round
-                var shuffledTeams = teams.OrderBy(t => Guid.NewGuid()).ToList();
-                DateTime currentTime = initialDateTime;
-
-                // Create all tournament matches
-                foreach (var round in rounds)
-                {
-                    bool isFirstRound = round == rounds[0];
-
-                    for (int i = 0; i < round.Matches; i++)
-                    {
-                        var fixture = new Fixture
-                        {
-                            match_type = round.Name,
-                            sessionSport_id = sessionSportId,
-                            venue = venue,
-                            matchDate = currentTime,
-                            winner_id = null
-                        };
-
-                        // Assign teams only for first round
-                        if (isFirstRound)
-                        {
-                            int team1Index = i * 2;
-                            int team2Index = i * 2 + 1;
-
-                            fixture.team1_id = shuffledTeams[team1Index].teamid;
-                            fixture.team2_id = shuffledTeams[team2Index].teamid;
-                        }
-
-                        db.Fixtures.Add(fixture);
-                        currentTime = currentTime.AddMinutes(40); // Schedule next match
-                    }
-                }
-
-                db.SaveChanges();
-                return Request.CreateResponse(HttpStatusCode.OK,
-                    $"Created {rounds.Sum(r => r.Matches)} fixtures starting from {initialDateTime}");
+                return "Only approved teams of this sport can be scheduled.";
             }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            return null;
         }
     }
 }

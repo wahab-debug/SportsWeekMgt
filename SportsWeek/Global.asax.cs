@@ -13,7 +13,11 @@ namespace SportsWeek
     {
         protected void Application_Start()
         {
-            AreaRegistration.RegisterAllAreas();
+            // The API help pages are for development only (compilation debug="true").
+            if (HttpContext.Current.IsDebuggingEnabled)
+            {
+                AreaRegistration.RegisterAllAreas();
+            }
             GlobalConfiguration.Configure(WebApiConfig.Register);
             FilterConfig.RegisterGlobalFilters(GlobalFilters.Filters);
             RouteConfig.RegisterRoutes(RouteTable.Routes);

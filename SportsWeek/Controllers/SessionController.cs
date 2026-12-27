@@ -1,63 +1,50 @@
-﻿using SportsWeek.Models;
-using System;
-using System.Collections.Generic;
-using System.Linq;
+﻿using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Web.Http;
+using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
 {
-    public class SessionController : ApiController
+    public class SessionController : SportsApiController
     {
-        SportsWeekdbEntities db = new SportsWeekdbEntities();
         //return all sessions ever played
-        [HttpGet]
-        public HttpResponseMessage sessionList() 
+        [HttpGet, AllowAnonymous]
+        public HttpResponseMessage sessionList()
         {
-            try 
-            {
-                var list = db.Sessions.Select(s => new 
-                {
-                    s.id,
-                    s.name,
-                    s.start_date,
-                    s.end_date,
-                }).OrderByDescending(s =>s.end_date).ToList();
-                return Request.CreateResponse(HttpStatusCode.OK,list);
-            }
-            catch(Exception ex) 
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            return Success(db.Sessions.OrderByDescending(s => s.start_date).ThenByDescending(s => s.id)
+                .Select(s => new { s.id, s.name, s.start_date, s.end_date }).ToList());
         }
-        // return name of current session
-        [HttpGet]
-        public HttpResponseMessage currentSession() {
-            try
-            {
-                var list = db.Sessions.OrderByDescending(s => s.end_date).Select(s=>s.name).FirstOrDefault();
-                return Request.CreateResponse(HttpStatusCode.OK, list);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+
+        //return name of current session
+        [HttpGet, AllowAnonymous]
+        public HttpResponseMessage currentSession()
+        {
+            var session = CurrentSession();
+            return Success(session == null ? null : session.name);
         }
+
         //add session in app
-        [HttpPost]
-        public HttpResponseMessage sessionAdd(Session session) 
+        [HttpPost, Authorize(Roles = AdminOnly)]
+        public HttpResponseMessage sessionAdd(Session session)
         {
-            try 
+            if (session == null || string.IsNullOrWhiteSpace(session.name) || session.name.Length > 50 ||
+                session.start_date == null || session.end_date == null)
             {
-                db.Sessions.Add(session);
-                db.SaveChanges();
-                return Request.CreateResponse(HttpStatusCode.OK, "added");
+                return Fail(HttpStatusCode.BadRequest, "Name, start date and end date are required.");
             }
-            catch (Exception ex) 
+            if (session.end_date < session.start_date)
             {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError,ex.Message);
+                return Fail(HttpStatusCode.BadRequest, "The end date cannot be before the start date.");
             }
+            var name = session.name.Trim();
+            if (db.Sessions.Any(s => s.name == name))
+            {
+                return Fail(HttpStatusCode.Conflict, "A session with this name already exists.");
+            }
+            db.Sessions.Add(new Session { name = name, start_date = session.start_date, end_date = session.end_date });
+            db.SaveChanges();
+            return Success("added");
         }
     }
 }

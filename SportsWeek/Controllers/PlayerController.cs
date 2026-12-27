@@ -1,173 +1,74 @@
-﻿using SportsWeek.Models;
-using System;
-using System.Collections.Generic;
-using System.Linq;
+﻿using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Web.Http;
+using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
 {
-    public class PlayerController : ApiController
+    public class PlayerController : SportsApiController
     {
-        SportsWeekdbEntities db = new SportsWeekdbEntities();
+        private const int MaxPlayers = 12;
+
         //get list of players of a team
         [HttpGet]
-        public HttpResponseMessage getTeamPlayers(int teamId) 
+        public HttpResponseMessage getTeamPlayers(int teamId)
         {
-            try 
-            {
-                var playerteam = from player in db.Players
-                                 join team in db.Teams on player.team_id equals team.teamid
-                                 join student in db.Students on player.reg_no equals student.reg_no
-                                 where player.team_id == teamId
-                                 select new 
-                                 {
-                                     reg_no = player.reg_no,
-                                     teamName = team.Tname,
-                                     playerName = student.name,
-                                     playerId = player.id,
-
-                                 };
-                var players = playerteam.ToList();
-                return Request.CreateResponse(HttpStatusCode.OK, players);
-            }
-            catch 
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError);
-            }
+            return Success(db.Players.Where(p => p.team_id == teamId)
+                .Select(p => new { p.reg_no, teamName = p.Team.Tname, playerName = p.Student.name, playerId = p.id }).ToList());
         }
-        //Adds players to team with several checks of team, session and sport and max player count
+
+        //add players to a team; allowed for its captain and for the manager of the sport
         [HttpPost]
-        [Route("api/player/addPlayer/{teamName}")]
-        public HttpResponseMessage AddPlayer([FromBody] string[] players, string teamName)
+        public HttpResponseMessage AddPlayer([FromBody] string[] players, int teamId)
         {
+            var team = db.Teams.FirstOrDefault(t => t.teamid == teamId);
+            if (team == null) return Fail(HttpStatusCode.NotFound, "Team not found.");
+            if (team.captain_id != CurrentUserId && !CanManageTeam(team)) return Fail(HttpStatusCode.Forbidden, "You can only add players to your own team.");
 
-            try
+            var regNos = (players ?? new string[0]).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim().ToLower()).Distinct().ToList();
+            if (regNos.Count == 0) return Fail(HttpStatusCode.BadRequest, "Select at least one player.");
+            var currentCount = db.Players.Count(p => p.team_id == team.teamid);
+            if (currentCount + regNos.Count > MaxPlayers)
             {
-
-                // Fetch the latest session ID
-                var latestSessionId = db.Sessions.OrderByDescending(s => s.end_date).Select(s => s.id).FirstOrDefault();
-
-                // Fetch the team that matches the name and the latest session
-                var team = db.Teams.FirstOrDefault(t => t.Tname == teamName && t.session_id == latestSessionId);
-
-                // Check if team exists for the latest session
-                if (team == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "Team not found for the latest session.");
-                }
-                // Check if the team already has 12 or more players
-                int currentPlayerCount = db.Players.Count(p => p.team_id == team.teamid);
-                if (currentPlayerCount >= 12)
-                {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Team already has the maximum number of players (12). Cannot add more players.");
-                }
-
-                foreach (var playerRegNo in players)
-                {
-                    var existingPlayer = db.Players.FirstOrDefault(p => p.reg_no == playerRegNo && p.team_id == team.teamid);
-                    if (existingPlayer != null)
-                    {
-                        return Request.CreateResponse(HttpStatusCode.Conflict, $"Player with registration number {playerRegNo} is already in the team.");
-                    }
-
-                    var existingPlayerInSameSportAndSession = (from p in db.Players
-                                                               join t in db.Teams on p.team_id equals t.teamid
-                                                               where p.reg_no == playerRegNo && t.sport_id == team.sport_id && t.session_id == team.session_id
-                                                               select p).FirstOrDefault();
-
-                    if (existingPlayerInSameSportAndSession != null)
-                    {
-                        return Request.CreateResponse(HttpStatusCode.Conflict, $"Player with registration number {playerRegNo} is already part of another team in the same sport and session.");
-                    }
-
-                    var player = new Player
-                    {
-                        reg_no = playerRegNo,
-                        team_id = team.teamid
-                    };
-
-                    db.Players.Add(player);
-                }
-                db.SaveChanges();
-
-                return Request.CreateResponse(HttpStatusCode.OK, "Players added");
-
-
+                return Fail(HttpStatusCode.BadRequest, "A team can have " + MaxPlayers + " players at most. It has " + currentCount + " now.");
             }
-            catch (Exception ex)
+
+            var students = db.Students.Where(s => regNos.Contains(s.reg_no.ToLower())).ToList();
+            if (students.Count != regNos.Count) return Fail(HttpStatusCode.BadRequest, "One or more players are not registered students.");
+            if (students.Any(s => s.gender != team.teamGender)) return Fail(HttpStatusCode.BadRequest, "All players of a team must have the same gender.");
+            var taken = db.Players
+                .Where(p => regNos.Contains(p.reg_no.ToLower()) && p.Team.sport_id == team.sport_id && p.Team.session_id == team.session_id)
+                .Select(p => p.reg_no).FirstOrDefault();
+            if (taken != null) return Fail(HttpStatusCode.Conflict, "Player " + taken + " already plays in a team of this sport.");
+
+            foreach (var student in students)
             {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
+                db.Players.Add(new Player { reg_no = student.reg_no, team_id = team.teamid });
             }
+            db.SaveChanges();
+            return Success("Players added");
         }
-        //get student list based on semester
+
+        //get students of a semester; section, discipline and gender narrow the list when given
         [HttpGet]
-        public HttpResponseMessage studentList(int semsec, string sec, string descip, string Gender) 
+        public HttpResponseMessage studentList(int semsec, string sec = null, string descip = null, string Gender = null)
         {
-            try 
-            {
-                /*var query = db.Students.Where(p => p.semeno == semsec && p.section == sec && p.discipline == descip && p.gender == Gender).Select(s => new { s.name, s.reg_no }).ToList();*/
-                var query = db.Students.Where(p => p.semeno == semsec).Select(s => new { s.name, s.reg_no }).ToList();
-                return Request.CreateResponse(HttpStatusCode.OK,query);
-            }
-            catch (Exception ex) 
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError,ex.Message);
-            }
+            var query = db.Students.Where(s => s.semeno == semsec);
+            if (!string.IsNullOrWhiteSpace(sec)) query = query.Where(s => s.section == sec);
+            if (!string.IsNullOrWhiteSpace(descip)) query = query.Where(s => s.discipline == descip);
+            if (!string.IsNullOrWhiteSpace(Gender)) query = query.Where(s => s.gender == Gender);
+            return Success(query.OrderBy(s => s.name).Select(s => new { s.name, s.reg_no }).ToList());
         }
 
+        //players of a team in the current session
         [HttpGet]
         public HttpResponseMessage getPlayerByTeamName(string teamName)
         {
-            try
-            {
-                // Get the latest session
-                var latestSession = db.Sessions.OrderByDescending(s => s.end_date).FirstOrDefault();
-
-                // Find the team with the provided team name and the latest session id
-                var team = db.Teams
-                             .Where(t => t.Tname == teamName && t.session_id == latestSession.id)
-                             .FirstOrDefault();
-
-                if (team == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "Team not found");
-                }
-
-                // Get all the players in the team
-                var players = db.Players
-                                .Where(p => p.team_id == team.teamid)
-                                .Select(p => new
-                                {
-                                    p.reg_no,
-                                    p.id,
-                                    p.team_id
-                                })
-                                .ToList();
-
-                // Join Players with Students to get player names
-                var playersWithNames = (from p in players
-                                        join s in db.Students on p.reg_no equals s.reg_no
-                                        select new
-                                        {
-                                            name = s.name,
-                                            reg_no = p.reg_no,
-                                            id = p.id
-                                        }).ToList();
-
-                // Return the final list of players with their names, reg_no and id
-                return Request.CreateResponse(HttpStatusCode.OK, playersWithNames);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            var session = CurrentSession();
+            var sessionId = session == null ? 0 : session.id;
+            return Success(db.Players.Where(p => p.Team.Tname == teamName && p.Team.session_id == sessionId)
+                .Select(p => new { p.Student.name, p.reg_no, p.id }).ToList());
         }
-
-
-
-
     }
-
 }

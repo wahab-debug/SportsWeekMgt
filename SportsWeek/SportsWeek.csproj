@@ -201,12 +201,24 @@
     <Compile Include="Controllers\RuleController.cs" />
     <Compile Include="Controllers\ScoringController.cs" />
     <Compile Include="Controllers\SessionController.cs" />
+    <Compile Include="Controllers\SportsApiController.cs" />
     <Compile Include="Controllers\TeamController.cs" />
     <Compile Include="Controllers\TopPerformerController.cs" />
     <Compile Include="Controllers\UserController.cs" />
     <Compile Include="DTOs\CricketScoreBoard.cs" />
     <Compile Include="DTOs\CricketScoringDTO.cs" />
     <Compile Include="DTOs\TeamDTOs.cs" />
+    <Compile Include="DTOs\UserDTOs.cs" />
+    <Compile Include="Infrastructure\AppConfig.cs" />
+    <Compile Include="Infrastructure\CricketRules.cs" />
+    <Compile Include="Infrastructure\CricketStats.cs" />
+    <Compile Include="Infrastructure\ImageStore.cs" />
+    <Compile Include="Infrastructure\LoginThrottle.cs" />
+    <Compile Include="Infrastructure\MatchRules.cs" />
+    <Compile Include="Infrastructure\MessageHandlers.cs" />
+    <Compile Include="Infrastructure\PasswordHasher.cs" />
+    <Compile Include="Infrastructure\TokenService.cs" />
+    <Compile Include="Models\SportsWeekdbEntities.Partial.cs" />
     <Compile Include="Global.asax.cs">
       <DependentUpon>Global.asax</DependentUpon>
     </Compile>
@@ -362,6 +374,9 @@
     <Content Include="Scripts\jquery-3.7.0.slim.min.js" />
     <Content Include="Scripts\modernizr-2.8.3.js" />
     <Content Include="Web.config" />
+    <None Include="Secrets.config.example" />
+    <Content Include="uploads\web.config" />
+    <Content Include="Resources\uploads\web.config" />
     <Content Include="Web.Debug.config">
       <DependentUpon>Web.config</DependentUpon>
     </Content>

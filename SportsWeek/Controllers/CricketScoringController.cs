@@ -1,896 +1,365 @@
-﻿using SportsWeek.DTOs;
-using SportsWeek.Models;
-using System;
-using System.Collections.Generic;
-using System.Data.Entity;
-using System.IO;
+﻿using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Text.RegularExpressions;
-using System.Web;
 using System.Web.Http;
+using SportsWeek.DTOs;
+using SportsWeek.Infrastructure;
+using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
 {
-    public class CricketScoringController : ApiController
+    public class CricketScoringController : SportsApiController
     {
-        SportsWeekdbEntities db = new SportsWeekdbEntities();
+        private const string UploadFolder = "~/uploads";
+        private const string UploadUrl = "/uploads/";
 
-        [HttpPost]
-        public HttpResponseMessage AddCricketScore(CricketbnbScoringDTO Score)
+        private CricketStats Stats
         {
-            try
-            {
-                if (Score == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "Score cannot be null.");
-                }
-                // Check if striker/non-striker is already dismissed
-                var dismissalTypes = new List<string>
-                                        {
-                                            "Bowled",
-                                            "Caught",
-                                            "Run Out",
-                                            "Stumped",
-                                            "Hit Wicket"
-                                        };
-                // Check existing dismissals for striker and non-striker in this fixture
-                bool isStrikerDismissed = db.deliveries
-                    .Any(d =>
-                        d.fixture_id == Score.fixture_id &&
-                        d.dismissed_player_id == Score.striker_id &&
-                        dismissalTypes.Contains(d.wicket_type)
-                    );
-                bool isNonStrikerDismissed = db.deliveries
-                    .Any(d =>
-                        d.fixture_id == Score.fixture_id &&
-                        d.dismissed_player_id == Score.non_striker_id &&
-                        dismissalTypes.Contains(d.wicket_type)
-                    );
-                if (isStrikerDismissed || isNonStrikerDismissed)
-                {
-                    return Request.CreateResponse(HttpStatusCode.Conflict,$"Striker/Non-striker already dismissed in fixture {Score.fixture_id}");
-                }
-
-                // Create and save delivery
-                var data = new delivery
-                {
-                    fixture_id = Score.fixture_id,
-                    team_id = Score.team_id,
-                    over_number = Score.over_number,
-                    ball_number = Score.ball_number,
-                    runs_scored = Score.runs_scored,
-                    striker_id = Score.striker_id,
-                    non_striker_id = Score.non_striker_id,
-                    bowler_id = Score.bowler_id,
-                    extras = Score.extras,
-                    extra_runs = Score.extra_runs,
-                    wicket_type = Score.wicket_type,
-                    dismissed_player_id = Score.dismissed_player_id == 0 ? (int?)null : Score.dismissed_player_id,
-                    fielder_id = Score.fielder_id == 0 ? (int?)null : Score.fielder_id,
-                };
-
-                db.deliveries.Add(data);
-                db.SaveChanges();
-
-                // Handle image
-                if (!string.IsNullOrEmpty(Score.image_Path))
-                {
-                    SaveBase64Image(Score.image_Path, data.id);
-                }
-
-                return Request.CreateResponse(HttpStatusCode.OK);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            get { return new CricketStats(db); }
         }
 
-        [HttpPost]
-        public HttpResponseMessage AddMotm(ManOfTheMatch motm) {
-            try
-            {
-                if (string.IsNullOrEmpty(motm.image_path))
-                {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Image data is required.");
-                }
-
-                var uploadsFolder = HttpContext.Current.Server.MapPath("~/uploads");
-                if (!Directory.Exists(uploadsFolder))
-                {
-                    Directory.CreateDirectory(uploadsFolder);
-                }
-
-                // Extract image data
-                var match = Regex.Match(motm.image_path, @"^data:image/(?<type>.+?);base64,(?<data>.+)$");
-                if (!match.Success)
-                {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "Invalid image format.");
-                }
-
-                var base64Data = match.Groups["data"].Value;
-                var bytes = Convert.FromBase64String(base64Data);
-                var extension = match.Groups["type"].Value.Split('/').Last();
-                var fileName = $"{Guid.NewGuid()}.{extension}";
-                var filePath = Path.Combine(uploadsFolder, fileName);
-
-                File.WriteAllBytes(filePath, bytes);
-
-                // Save to database
-                motm.image_path = $"/uploads/{fileName}"; // Assign image path
-                db.ManOfTheMatches.Add(motm);
-                db.SaveChanges();
-
-                return Request.CreateResponse(HttpStatusCode.OK, "Man of the Match added successfully.");
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
-        }
-
-        private void SaveBase64Image(string base64String, int deliveryId)
+        //add one delivery; the over and ball number are worked out here, not by the caller
+        [HttpPost, Authorize(Roles = Staff)]
+        public HttpResponseMessage AddCricketScore(CricketbnbScoringDTO score)
         {
-            try
+            if (score == null) return Fail(HttpStatusCode.BadRequest, "Score is required.");
+            Fixture fixture;
+            var openError = LoadOpenMatch(score.fixture_id, out fixture);
+            if (openError != null) return openError;
+
+            var extras = CricketRules.Canonical(score.extras, CricketRules.ExtraTypes);
+            var wicket = CricketRules.Canonical(score.wicket_type, CricketRules.WicketTypes);
+            var error = CheckDelivery(score, fixture, extras, wicket);
+            if (error != null) return Fail(HttpStatusCode.BadRequest, error);
+
+            byte[] image = null;
+            if (!string.IsNullOrEmpty(score.image_Path))
             {
-                var uploadsFolder = HttpContext.Current.Server.MapPath("~/uploads");
-                if (!Directory.Exists(uploadsFolder))
-                {
-                    Directory.CreateDirectory(uploadsFolder);
-                }
-
-                // Extract image data
-                var match = Regex.Match(base64String, @"^data:image/(?<type>.+?);base64,(?<data>.+)$");
-                if (!match.Success) return;
-
-                var base64Data = match.Groups["data"].Value;
-                var bytes = Convert.FromBase64String(base64Data);
-                var extension = match.Groups["type"].Value.Split('/').Last();
-                var fileName = $"{Guid.NewGuid()}.{extension}";
-                var filePath = Path.Combine(uploadsFolder, fileName);
-
-                File.WriteAllBytes(filePath, bytes);
-
-                // Save to database
-                db.delivery_Image.Add(new delivery_Image
-                {
-                    image_path = $"/uploads/{fileName}",
-                    delivery_id = deliveryId
-                });
-                db.SaveChanges();
+                image = ImageStore.DecodeDataUri(score.image_Path);
+                if (image == null) return Fail(HttpStatusCode.BadRequest, "Choose a JPG, PNG, GIF or WebP image of 5 MB at most.");
             }
-            catch (Exception ex)
+
+            var dismissed = db.deliveries.Any(d => d.fixture_id == fixture.id && d.dismissed_player_id != null &&
+                (d.dismissed_player_id == score.striker_id || d.dismissed_player_id == score.non_striker_id));
+            if (dismissed) return Fail(HttpStatusCode.Conflict, "The striker or non-striker is already out in this match.");
+
+            var previous = Stats.ForFixture(fixture.id).Where(b => b.TeamId == score.team_id).ToList();
+            // The screen says how many deliveries it knows about, so a double click or a second scorer cannot add one twice.
+            if (score.deliveries_before != null && score.deliveries_before != previous.Count)
             {
-                // Log error but don't fail the whole request
-                System.Diagnostics.Trace.TraceError($"Image save failed: {ex.Message}");
+                return Fail(HttpStatusCode.Conflict, "The score has changed in the meantime. Reload the page and try again.");
             }
+            var legalBalls = previous.Count(b => CricketRules.IsLegalBall(b.Extras));
+
+            var delivery = new delivery
+            {
+                fixture_id = fixture.id,
+                team_id = score.team_id,
+                over_number = legalBalls / 6,
+                ball_number = legalBalls % 6 + 1,
+                runs_scored = score.runs_scored,
+                striker_id = score.striker_id,
+                non_striker_id = score.non_striker_id,
+                bowler_id = score.bowler_id,
+                extras = extras == "" ? null : extras,
+                extra_runs = score.extra_runs,
+                wicket_type = wicket == "" ? null : wicket,
+                dismissed_player_id = wicket == "" ? null : score.dismissed_player_id,
+                fielder_id = wicket == "" || score.fielder_id == 0 ? null : score.fielder_id
+            };
+            if (image != null)
+            {
+                delivery.delivery_Image.Add(new delivery_Image { image_path = UploadUrl + ImageStore.Save(image, UploadFolder) });
+            }
+            db.deliveries.Add(delivery);
+            db.SaveChanges();
+            return Success(Innings(fixture.id, score.team_id));
         }
-        [HttpGet]
-        public HttpResponseMessage getMatchScore(int matchId) {
-            try 
-            {
-                var individualScore = (from d in db.deliveries
-                                       join f in db.Fixtures on d.fixture_id equals f.id
-                                       join p in db.Players on d.striker_id equals p.id
-                                       join t in db.Teams on d.team_id equals t.teamid
-                                       join s in db.Students on p.reg_no equals s.reg_no
-                                       where f.id == matchId
-                                       group d by new { f.id, d.striker_id, d.team_id, t.Tname, p.reg_no, s.name } into grouped
-                                       select new
-                                       {
-                                           id = grouped.Key.id,
-                                           teamid = grouped.Key.team_id,
-                                           teamName = grouped.Key.Tname,
-                                           striker_id = grouped.Key.striker_id,
-                                           Batsman = grouped.Key.name,
-                                           runs = grouped.Sum(d => d.runs_scored)
-                                       }).ToList();
-                var fixture = db.Fixtures.FirstOrDefault(d=>d.id==matchId);
-                var team1 = individualScore.Where(score => score.teamid == fixture.team1_id).ToList();
-                var team2 = individualScore.Where(score => score.teamid == fixture.team2_id).ToList();
-                
-                var EachTeamIndividualScore = new
-                {
-                    team1Score = team1,
-                    team2Score = team2
-                };
 
-                var TeamRunswithExtra = (from d in db.deliveries
-                                      join f in db.Fixtures on d.fixture_id equals f.id
-                                      join t in db.Teams on d.team_id equals t.teamid
-                                      where f.id == matchId
-                                      group d by new { f.id, d.team_id, t.Tname } into grouped
-                                      select new
-                                      {
-                                          id = grouped.Key.id,
-                                          teamid = grouped.Key.team_id,
-                                          teamName = grouped.Key.Tname,
-                                          runs = grouped.Sum(d => d.runs_scored+d.extra_runs)
-                                      }).ToList();
-
-                var team1Runs = TeamRunswithExtra.Where(score => score.teamid == fixture.team1_id).ToList();
-                var team2Runs = TeamRunswithExtra.Where(score => score.teamid == fixture.team2_id).ToList();
-                
-                var EachTeamScore = new
-                {
-                    team1Total = team1Runs,
-                    team2Total = team2Runs
-                };
-                var winnerId = db.Fixtures.FirstOrDefault(d => d.id == matchId);
-                var bowlingStatsResponse = bowlingStatsPerMatch(matchId);
-                var bowlingStatsResult = bowlingStatsResponse.Content.ReadAsAsync<object>().Result;
-
-                var results = new 
-                {
-                    PlayersScore = EachTeamIndividualScore,
-                    RunwithExtra = EachTeamScore,
-                    bowlingStats = bowlingStatsResult,
-                    winnerId = winnerId.winner_id
-                };
-
-                return Request.CreateResponse(HttpStatusCode.OK,results);
-            }
-            catch (Exception ex) 
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError,ex.Message);
-            } 
-        }
-        //return top bowlers based on session id accoring to new way
-        [HttpGet]
-        public HttpResponseMessage topWicketTaker(int sessionId)
+        private string CheckDelivery(CricketbnbScoringDTO s, Fixture fixture, string extras, string wicket)
         {
-            try
+            if (s.team_id != fixture.team1_id && s.team_id != fixture.team2_id) return "The batting team is not part of this match.";
+            if (s.striker_id == s.non_striker_id) return "Striker and non-striker cannot be the same.";
+
+            var bowlingTeam = s.team_id == fixture.team1_id ? fixture.team2_id : fixture.team1_id;
+            if (db.Players.Count(p => p.team_id == s.team_id && (p.id == s.striker_id || p.id == s.non_striker_id)) != 2)
+                return "Select a striker and non-striker from the batting team.";
+            if (!db.Players.Any(p => p.team_id == bowlingTeam && p.id == s.bowler_id)) return "Select a bowler from the bowling team.";
+            var fielder = s.fielder_id ?? 0;
+            if (fielder != 0 && !db.Players.Any(p => p.team_id == bowlingTeam && p.id == fielder)) return "The fielder must be in the bowling team.";
+
+            if (extras == null) return "Select a valid extra.";
+            if (wicket == null) return "Select a valid way of getting out.";
+            if (s.runs_scored < 0 || s.runs_scored > 7 || s.extra_runs < 0 || s.extra_runs > 8) return "Enter a valid number of runs.";
+            if (extras == "" && s.extra_runs != 0) return "Select the type of extra.";
+            if (extras != "" && !CricketRules.IsNoBall(extras) && s.runs_scored != 0) return "Runs off the bat are not possible with this extra.";
+            if ((CricketRules.IsNoBall(extras) || CricketRules.IsWide(extras)) && s.extra_runs < 1) return "A wide or no-ball gives at least one extra run.";
+            if (wicket != "")
             {
-                var sessionSportIds = db.SessionSports
-                    .Where(ss => ss.session_id == sessionId)
-                    .Select(ss => ss.id)
-                    .ToList();
-
-                if (!sessionSportIds.Any())
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No fixtures found");
-                }
-
-                var validDeliveries = db.deliveries
-                    .Where(d => d.fixture_id.HasValue) // Ensure fixture_id is not null
-                    .Join(db.Fixtures,
-                        d => d.fixture_id.Value,       // Now safe to use .Value
-                        f => f.id,
-                        (d, f) => new { Delivery = d, Fixture = f })
-                    .Where(x =>
-                        x.Fixture.sessionSport_id.HasValue &&
-                        sessionSportIds.Contains(x.Fixture.sessionSport_id.Value) // Fix here
-                    )
-                    .Where(x =>
-                        x.Delivery.extras != "Wide" &&
-                        x.Delivery.extras != "No-ball"
-                    )
-                    .ToList();
-
-                var result = validDeliveries
-                    .GroupBy(x => new { x.Delivery.bowler_id })
-                    .Select(g =>
-                    {
-                        var bowler = db.Players
-                            .Where(p => p.id == g.Key.bowler_id)
-                            .Select(p => p.Student.name)
-                            .FirstOrDefault();
-
-                        int validBalls = g.Count();
-                        int overs = validBalls / 6;
-                        int balls = validBalls % 6;
-                        int runsConceded = (int)g.Sum(x => x.Delivery.runs_scored + x.Delivery.extra_runs);
-                        int wickets = g.Count(x =>
-                            x.Delivery.wicket_type == "Bowled" ||
-                            x.Delivery.wicket_type == "Caught" ||
-                            x.Delivery.wicket_type == "Stumped" ||
-                            x.Delivery.wicket_type == "lbw" ||
-                            x.Delivery.wicket_type == "hit wicket" ||
-                            x.Delivery.wicket_type == "Caught and Bowled"
-                        );
-
-                        decimal economyRate = (validBalls == 0)
-                            ? 0
-                            : Math.Round(runsConceded / (decimal)(validBalls / 6.0m), 2);
-
-                        return new
-                        {
-                            bowlerId = g.Key.bowler_id,
-                            bowlerName = bowler ?? "Unknown",
-                            wickets,
-                            oversFormatted = $"{overs}.{balls}",
-                            runsConceded,
-                            economyRate
-                        };
-                    })
-                    .OrderByDescending(b => b.wickets)
-                    .ThenBy(b => b.economyRate)
-                    .Take(3)
-                    .ToList();
-                if (!result.Any())
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No wickets taken in this session");
-                }
-
-                return Request.CreateResponse(HttpStatusCode.OK, result);
+                if (!CricketRules.IsWicketPossible(wicket, extras)) return wicket + " is not possible on this delivery.";
+                if (s.dismissed_player_id != s.striker_id && s.dismissed_player_id != s.non_striker_id) return "Select the player who is out.";
+                if (wicket != "Run Out" && s.dismissed_player_id != s.striker_id) return "Only the striker can be out this way.";
             }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            return null;
         }
-        //fetch top scorer of a session accoring to new way
-        [HttpGet]
-        public HttpResponseMessage topScorer(int sessionId)
+
+        private object Innings(int fixtureId, int? teamId)
         {
-            try
+            var balls = Stats.ForFixture(fixtureId).Where(b => b.TeamId == teamId).ToList();
+            var legalBalls = balls.Count(b => CricketRules.IsLegalBall(b.Extras));
+            var last = db.deliveries.Where(d => d.fixture_id == fixtureId && d.team_id == teamId).OrderByDescending(d => d.id)
+                .Select(d => new { d.striker_id, d.non_striker_id, d.bowler_id }).FirstOrDefault();
+            return new
             {
-                var sessionSportIds = db.SessionSports
-                                         .Where(ss => ss.session_id == sessionId)
-                                         .Select(ss => ss.id)
-                                         .ToList();
-
-                // If sessionSportId is not found, return an error response
-                if (!sessionSportIds.Any())
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No fixtures found for this session");
-                }
-
-                // Fetch valid deliveries (exclude wides/no-balls)
-                var validDeliveries = db.deliveries
-                                    .Join(db.Fixtures,
-                                          d => d.fixture_id,  // Foreign key in deliveries
-                                          f => f.id,          // Primary key in fixtures
-                                          (d, f) => new { Delivery = d, Fixture = f })
-                                    .Where(x => sessionSportIds.Contains((int)x.Fixture.sessionSport_id))
-                                    .Where(x => x.Delivery.extras != "Wide" && x.Delivery.extras != "No-ball")
-                                    .ToList();
-                var result = validDeliveries
-                               .GroupBy(x => new {
-                                   x.Delivery.striker_id,
-                                   x.Delivery.Player.Student.name
-                               })
-                               .Select(g => new
-                               {
-                                   batsmanId = g.Key.striker_id,
-                                   batsmanName = g.Key.name,
-                                   totalRuns = g.Sum(x => x.Delivery.runs_scored),
-                                   ballsFaced = g.Count(),
-                                   strikeRate = g.Count() == 0
-                                       ? 0
-                                       : Math.Round((double)g.Sum(x => x.Delivery.runs_scored) / g.Count() * 100, 2),
-                                   oversPlayed = $"{g.Count() / 6}.{g.Count() % 6}"
-                               })
-                               .OrderByDescending(p => p.totalRuns)
-                               .ThenByDescending(p => p.strikeRate)
-                               .Take(3)
-                               .ToList();
-
-                if (!result.Any())
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No batting records found");
-                }
-                return Request.CreateResponse(HttpStatusCode.OK, result);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+                team_id = teamId,
+                runs = CricketRules.TotalRuns(balls),
+                wickets = balls.Count(b => !string.IsNullOrEmpty(b.WicketType)),
+                over = legalBalls / 6,
+                ball = legalBalls % 6 + 1,
+                overs = CricketRules.FormatOvers(legalBalls),
+                deliveries = balls.Count,
+                dismissed = db.deliveries.Where(d => d.fixture_id == fixtureId && d.team_id == teamId && d.dismissed_player_id != null)
+                    .Select(d => d.dismissed_player_id).ToList(),
+                last
+            };
         }
 
-        //return best player of tournament in session based search accoring to new way
-        [HttpGet]
-        public HttpResponseMessage BestPlayer(int sessionId)
+        //where both innings stand, so scoring can continue after a page reload
+        [HttpGet, AllowAnonymous]
+        public HttpResponseMessage inningsState(int fixtureId)
         {
-            try
-            {
-                // 1. Get sessionSport IDs
-                var sessionSportIds = db.SessionSports
-                    .Where(ss => ss.session_id == sessionId)
-                    .Select(ss => ss.id)
-                    .ToList();
-
-                if (!sessionSportIds.Any())
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "Session not found");
-                }
-
-                // 2. Get all fixture IDs in the session (primitive int)
-                var fixtureIds = db.Fixtures
-                    .Where(f => f.sessionSport_id.HasValue &&
-                          sessionSportIds.Contains(f.sessionSport_id.Value))
-                    .Select(f => f.id)
-                    .ToList();
-
-                if (!fixtureIds.Any())
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No fixtures in this session");
-                }
-
-                // 3. Get batting stats (using primitive fixture IDs)
-                var battingStats = db.deliveries
-                    .Where(d => d.fixture_id.HasValue &&
-                          fixtureIds.Contains(d.fixture_id.Value) &&
-                          d.extras != "Wide" &&
-                          d.extras != "No-ball")
-                    .GroupBy(d => d.striker_id)
-                    .Select(g => new
-                    {
-                        PlayerId = g.Key,
-                        TotalRuns = g.Sum(d => d.runs_scored),
-                        BallsFaced = g.Count(),
-                        Innings = g.Select(d => d.fixture_id).Distinct().Count()
-                    })
-                    .ToList();
-
-                // 4. Get bowling stats (using primitive fixture IDs)
-                var bowlingStats = db.deliveries
-                    .Where(d => d.fixture_id.HasValue &&
-                          fixtureIds.Contains(d.fixture_id.Value) &&
-                          d.extras != "Wide" &&
-                          d.extras != "No-ball")
-                    .GroupBy(d => d.bowler_id)
-                    .Select(g => new
-                    {
-                        PlayerId = g.Key,
-                        Wickets = g.Count(d =>
-                            d.wicket_type == "Bowled" ||
-                            d.wicket_type == "Caught" ||
-                            d.wicket_type == "Stumped" ||
-                            d.wicket_type == "lbw" ||
-                            d.wicket_type == "hit wicket" ||
-                            d.wicket_type == "Caught and Bowled"),
-                        RunsConceded = g.Sum(d => d.runs_scored + d.extra_runs),
-                        BallsBowled = g.Count(),
-                        Innings = g.Select(d => d.fixture_id).Distinct().Count()
-                    })
-                    .ToList();
-
-                // 5. Combine stats and calculate scores
-                var allPlayerIds = battingStats.Select(b => b.PlayerId)
-                                              .Union(bowlingStats.Select(b => b.PlayerId))
-                                              .Distinct()
-                                              .ToList();
-
-                var players = db.Players
-                    .Where(p => allPlayerIds.Contains(p.id))
-                    .Select(p => new { p.id, p.Student.name })
-                    .ToList();
-
-                var result = allPlayerIds
-                    .Select(playerId =>
-                    {
-                        var bat = battingStats.FirstOrDefault(b => b.PlayerId == playerId);
-                        var bowl = bowlingStats.FirstOrDefault(b => b.PlayerId == playerId);
-                        var player = players.FirstOrDefault(p => p.id == playerId);
-
-                        return new
-                        {
-                            PlayerId = playerId,
-                            PlayerName = player?.name ?? "Unknown",
-                            BattingRuns = bat?.TotalRuns ?? 0,
-                            BattingStrikeRate = bat != null && bat.BallsFaced > 0 ?
-                                Math.Round((double)bat.TotalRuns / bat.BallsFaced * 100, 2) : 0,
-                            WicketsTaken = bowl?.Wickets ?? 0,
-                            BowlingEconomy = bowl != null && bowl.BallsBowled > 0 ?
-                                Math.Round((double)bowl.RunsConceded / (bowl.BallsBowled / 6.0), 2) : 0,
-                            MatchesPlayed = (bat?.Innings ?? 0) + (bowl?.Innings ?? 0)
-                        };
-                    })
-                    .OrderByDescending(p => (p.BattingRuns * 2) + (p.WicketsTaken * 25)) // Simple scoring logic
-                    .Take(3)
-                    .ToList();
-
-                return Request.CreateResponse(HttpStatusCode.OK, result);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            var fixture = db.Fixtures.FirstOrDefault(f => f.id == fixtureId);
+            if (fixture == null) return Fail(HttpStatusCode.NotFound, "Match not found.");
+            return Success(new[] { Innings(fixtureId, fixture.team1_id), Innings(fixtureId, fixture.team2_id) });
         }
 
-        //fetch bowlers and overs with wickets of a match accoring to new way
-        [HttpGet]
+        [HttpPost, Authorize(Roles = Staff)]
+        public HttpResponseMessage AddMotm(ManOfTheMatch motm)
+        {
+            var fixture = motm == null ? null : db.Fixtures.FirstOrDefault(f => f.id == motm.fixture_id);
+            if (fixture == null) return Fail(HttpStatusCode.NotFound, "Match not found.");
+            if (!CanManage(fixture.sessionSport_id)) return Fail(HttpStatusCode.Forbidden, "You do not manage this match.");
+            if (motm.player_id == null || !ArePlayersInMatch(fixture, motm.player_id)) return Fail(HttpStatusCode.BadRequest, "Select a player of this match.");
+            var image = ImageStore.DecodeDataUri(motm.image_path);
+            if (image == null) return Fail(HttpStatusCode.BadRequest, "Choose a JPG, PNG, GIF or WebP image of 5 MB at most.");
+
+            var saved = db.ManOfTheMatches.FirstOrDefault(m => m.fixture_id == fixture.id);
+            if (saved == null) saved = db.ManOfTheMatches.Add(new ManOfTheMatch { fixture_id = fixture.id });
+            saved.player_id = motm.player_id;
+            saved.image_path = UploadUrl + ImageStore.Save(image, UploadFolder);
+            db.SaveChanges();
+            return Success("Man of the Match added successfully.");
+        }
+
+        [HttpGet, AllowAnonymous]
+        public HttpResponseMessage getMatchScore(int matchId)
+        {
+            var fixture = db.Fixtures.FirstOrDefault(f => f.id == matchId);
+            if (fixture == null) return Fail(HttpStatusCode.NotFound, "Match not found.");
+            var balls = Stats.ForFixture(matchId);
+            var names = Stats.PlayerNames(balls.SelectMany(b => new[] { b.StrikerId ?? 0, b.BowlerId ?? 0 }));
+            var team1Name = fixture.Team == null ? "Yet to Decide" : fixture.Team.Tname;
+            var team2Name = fixture.Team1 == null ? "Yet to Decide" : fixture.Team1.Tname;
+
+            return Success(new
+            {
+                PlayersScore = new
+                {
+                    team1Score = BattingCard(balls, names, fixture.team1_id, team1Name),
+                    team2Score = BattingCard(balls, names, fixture.team2_id, team2Name)
+                },
+                RunwithExtra = new
+                {
+                    team1Total = Total(balls, matchId, fixture.team1_id, team1Name),
+                    team2Total = Total(balls, matchId, fixture.team2_id, team2Name)
+                },
+                bowlingStats = BowlingCards(balls, names, fixture, team1Name, team2Name),
+                winnerId = fixture.winner_id
+            });
+        }
+
+        private static List<object> BattingCard(List<Ball> balls, Dictionary<int, string> names, int? teamId, string teamName)
+        {
+            return CricketRules.Batting(balls.Where(b => b.TeamId == teamId)).Select(b => (object)new
+            {
+                teamid = teamId,
+                teamName,
+                striker_id = b.PlayerId,
+                Batsman = CricketStats.NameOf(names, b.PlayerId),
+                runs = b.Runs,
+                balls = b.BallsFaced
+            }).ToList();
+        }
+
+        private static List<object> Total(List<Ball> balls, int matchId, int? teamId, string teamName)
+        {
+            var innings = balls.Where(b => b.TeamId == teamId).ToList();
+            return new List<object>
+            {
+                new
+                {
+                    id = matchId,
+                    teamid = teamId,
+                    teamName,
+                    runs = CricketRules.TotalRuns(innings),
+                    wickets = innings.Count(b => !string.IsNullOrEmpty(b.WicketType)),
+                    overs = CricketRules.FormatOvers(innings.Count(b => CricketRules.IsLegalBall(b.Extras)))
+                }
+            };
+        }
+
+        private static object BowlingCards(List<Ball> balls, Dictionary<int, string> names, Fixture fixture, string team1Name, string team2Name)
+        {
+            // A team bowls while the other one bats.
+            return new
+            {
+                team1Stats = BowlingCard(balls.Where(b => b.TeamId == fixture.team2_id), names, fixture.team1_id, team1Name),
+                team2Stats = BowlingCard(balls.Where(b => b.TeamId == fixture.team1_id), names, fixture.team2_id, team2Name)
+            };
+        }
+
+        private static List<object> BowlingCard(IEnumerable<Ball> balls, Dictionary<int, string> names, int? teamId, string teamName)
+        {
+            return CricketRules.Bowling(balls).Select(b => (object)new
+            {
+                team_id = teamId,
+                team_name = teamName,
+                player_id = b.PlayerId,
+                player_name = CricketStats.NameOf(names, b.PlayerId),
+                runs_conceeded = b.RunsConceded,
+                overs = b.Overs,
+                wickets_taken = b.Wickets
+            }).ToList();
+        }
+
+        //fetch bowlers and overs with wickets of a match
+        [HttpGet, AllowAnonymous]
         public HttpResponseMessage bowlingStatsPerMatch(int fixtureId)
         {
-            try
-            {
-                // Step 1: Calculate bowling stats (database-friendly operations only)
-                var bowStat = (
-                    from d in db.deliveries
-                    where d.fixture_id == fixtureId
-                    join p in db.Players on d.bowler_id equals p.id // Get bowler's team
-                    group d by new { d.fixture_id, p.team_id, d.bowler_id } into grouped
-                    let validDeliveries = grouped.Count(d =>
-                        d.extras != "Wide" && d.extras != "No-ball") // Case-sensitive check
-                    select new
-                    {
-                        fixture_id = grouped.Key.fixture_id,
-                        team_id = grouped.Key.team_id,
-                        bowler_id = grouped.Key.bowler_id,
-                        runsConceeded = grouped.Sum(d => d.runs_scored + d.extra_runs),
-                        validDeliveries = validDeliveries, // Store for later formatting
-                        wickets_taken = grouped.Count(d =>
-                            d.wicket_type == "Bowled" ||
-                            d.wicket_type == "Caught" ||
-                            d.wicket_type == "Stumped")
-                    }).ToList(); // Materialize here to switch to LINQ-to-Objects
-
-                // Step 2: Format overs as a string in memory (after ToList)
-                var formattedBowStat = bowStat.Select(bs =>
-                {
-                    int completedOvers = bs.validDeliveries / 6;
-                    int balls = bs.validDeliveries % 6;
-                    string overs = balls == 0
-                        ? $"{completedOvers}"
-                        : $"{completedOvers}.{balls}";
-
-                    return new
-                    {
-                        bs.fixture_id,
-                        bs.team_id,
-                        bs.bowler_id,
-                        bs.runsConceeded,
-                        overs,
-                        bs.wickets_taken
-                    };
-                }).ToList();
-
-                // Step 2: Create temporary data for #bowInfo
-                var bowInfo = (from t in db.Teams
-                               join p in db.Players on t.teamid equals p.team_id
-                               join s in db.Students on p.reg_no equals s.reg_no
-                               select new
-                               {
-                                   teamid = t.teamid,
-                                   Tname = t.Tname,
-                                   reg_no = s.reg_no,
-                                   player_id = p.id,
-                                   player_name = s.name
-                               }).ToList();
-
-                // Step 3: Join #bowStat and #bowInfo
-                var result = (from bi in bowInfo
-                              join bs in formattedBowStat on bi.player_id equals bs.bowler_id
-                              select new
-                              {
-                                  team_id = bi.teamid,
-                                  team_name = bi.Tname,
-                                  player_id = bi.player_id,
-                                  player_name = bi.player_name,
-                                  runs_conceeded = bs.runsConceeded,
-                                  overs = bs.overs,
-                                  wickets_taken = bs.wickets_taken
-                              }).ToList();
-                var fixture = db.Fixtures.FirstOrDefault(d => d.id == fixtureId);
-                var team1 = result.Where(score => score.team_id == fixture.team1_id).ToList();
-                var team2 = result.Where(score => score.team_id == fixture.team2_id).ToList();
-                var EachTeamIndividualStats = new
-                {
-                    team1Stats = team1,
-                    team2Stats = team2
-                };
-                if (result.Count == 0)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No bowling data found for the given fixture");
-                }
-
-                return Request.CreateResponse(HttpStatusCode.OK, EachTeamIndividualStats);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            var fixture = db.Fixtures.FirstOrDefault(f => f.id == fixtureId);
+            if (fixture == null) return Fail(HttpStatusCode.NotFound, "Match not found.");
+            var balls = Stats.ForFixture(fixtureId);
+            return Success(BowlingCards(balls, Stats.PlayerNames(balls.Select(b => b.BowlerId ?? 0)), fixture,
+                fixture.Team == null ? "" : fixture.Team.Tname, fixture.Team1 == null ? "" : fixture.Team1.Tname));
         }
-        [HttpGet]
+
+        [HttpGet, AllowAnonymous]
+        public HttpResponseMessage topWicketTaker(int sessionId)
+        {
+            return Success(Stats.TopWicketTakers(Stats.ForSession(sessionId)));
+        }
+
+        [HttpGet, AllowAnonymous]
+        public HttpResponseMessage topScorer(int sessionId)
+        {
+            return Success(Stats.TopScorers(Stats.ForSession(sessionId)));
+        }
+
+        [HttpGet, AllowAnonymous]
+        public HttpResponseMessage BestPlayer(int sessionId)
+        {
+            return Success(Stats.BestPlayers(Stats.ForSession(sessionId)));
+        }
+
+        [HttpGet, AllowAnonymous]
         public HttpResponseMessage ballByballData(int specificFixtureId)
         {
-            try
-            {
-                var fixtureData = db.Fixtures
-                    .Where(f => f.id == specificFixtureId)
-                    .Select(f => new {
-                        Team1Id = f.team1_id,
-                        Team2Id = f.team2_id
-                    }).FirstOrDefault();
+            var fixture = db.Fixtures.Where(f => f.id == specificFixtureId).Select(f => new { f.team1_id, f.team2_id }).FirstOrDefault();
+            if (fixture == null) return Fail(HttpStatusCode.NotFound, "Match not found.");
 
-                if (fixtureData == null)
+            var deliveries = db.deliveries.Where(d => d.fixture_id == specificFixtureId)
+                .OrderBy(d => d.over_number).ThenBy(d => d.ball_number).ThenBy(d => d.id)
+                .Select(d => new
                 {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No fixtures found");
-                }
-
-                var allDeliveries = db.deliveries
-                    .Where(d => d.fixture_id == specificFixtureId)
-                    .OrderBy(d => d.over_number)
-                    .ThenBy(d => d.ball_number)
-                    .AsEnumerable()
-                    .Select(d => new
-                    {
-                        Delivery = d,
-                        Striker = db.Players.Where(p => p.id == d.striker_id)
-                                    .Join(db.Students, p => p.reg_no, s => s.reg_no, (p, s) => s.name)
-                                    .FirstOrDefault(),
-                        NonStriker = db.Players.Where(p => p.id == d.non_striker_id)
-                                    .Join(db.Students, p => p.reg_no, s => s.reg_no, (p, s) => s.name)
-                                    .FirstOrDefault(),
-                        Bowler = db.Players.Where(p => p.id == d.bowler_id)
-                                    .Join(db.Students, p => p.reg_no, s => s.reg_no, (p, s) => s.name)
-                                    .FirstOrDefault(),
-                        DismissedPlayer = db.Players.Where(p => p.id == d.dismissed_player_id)
-                                    .Join(db.Students, p => p.reg_no, s => s.reg_no, (p, s) => s.name)
-                                    .FirstOrDefault(),
-                        Fielder = db.Players.Where(p => p.id == d.fielder_id)
-                                    .Join(db.Students, p => p.reg_no, s => s.reg_no, (p, s) => s.name)
-                                    .FirstOrDefault()
-                    })
-                    .Select(x => new BallByBallDto
-                    {
-                        Over = (int)x.Delivery.over_number,
-                        Ball = (int)x.Delivery.ball_number,
-                        Striker = x.Striker ?? "Unknown",
-                        NonStriker = x.NonStriker ?? "Unknown",
-                        Bowler = x.Bowler ?? "Unknown",
-                        BatsmanRuns = (int)x.Delivery.runs_scored,
-                        ExtraRuns = (int)x.Delivery.extra_runs,
-                        ExtraType = x.Delivery.extras ?? "None",
-                        IsWicket = !string.IsNullOrEmpty(x.Delivery.wicket_type),
-                        WicketType = x.Delivery.wicket_type ?? "None",
-                        DismissedPlayer = x.DismissedPlayer ?? "None",
-                        Fielder = x.Fielder ?? "None",
-                        TeamId = (int)x.Delivery.team_id
-                    }).ToList();
-                var team1data = allDeliveries
-                    .Where(d => d.TeamId == fixtureData.Team1Id)
-                    .ToList();
-
-                var team2data = allDeliveries
-                    .Where(d => d.TeamId == fixtureData.Team2Id)
-                    .ToList();
-
-                var result = new
-                {
-                    team1 = team1data,
-                    team2 = team2data
-                };
-
-                return Request.CreateResponse(HttpStatusCode.OK, result);
-            }
-            catch (Exception ex)
+                    d.team_id, d.over_number, d.ball_number, d.striker_id, d.non_striker_id, d.bowler_id,
+                    d.runs_scored, d.extras, d.extra_runs, d.wicket_type, d.dismissed_player_id, d.fielder_id
+                }).ToList();
+            var names = Stats.PlayerNames(deliveries.SelectMany(d => new[]
             {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+                d.striker_id ?? 0, d.non_striker_id ?? 0, d.bowler_id ?? 0, d.dismissed_player_id ?? 0, d.fielder_id ?? 0
+            }));
+
+            var balls = deliveries.Select(d => new BallByBallDto
+            {
+                Over = d.over_number ?? 0,
+                Ball = d.ball_number ?? 0,
+                Striker = CricketStats.NameOf(names, d.striker_id),
+                NonStriker = CricketStats.NameOf(names, d.non_striker_id),
+                Bowler = CricketStats.NameOf(names, d.bowler_id),
+                BatsmanRuns = d.runs_scored ?? 0,
+                ExtraRuns = d.extra_runs ?? 0,
+                ExtraType = d.extras ?? "None",
+                IsWicket = !string.IsNullOrEmpty(d.wicket_type),
+                WicketType = d.wicket_type ?? "None",
+                DismissedPlayer = CricketStats.NameOf(names, d.dismissed_player_id, "None"),
+                Fielder = CricketStats.NameOf(names, d.fielder_id, null),
+                TeamId = d.team_id ?? 0
+            }).ToList();
+            return Success(new
+            {
+                team1 = balls.Where(b => b.TeamId == fixture.team1_id).ToList(),
+                team2 = balls.Where(b => b.TeamId == fixture.team2_id).ToList()
+            });
         }
 
-        [HttpGet]
+        //pictures of a match with the man of the match
+        [HttpGet, AllowAnonymous]
         public HttpResponseMessage GetImagePath(int fixid)
         {
-            try
-            {
-                if (fixid < 0)
+            var images = db.delivery_Image.Where(i => i.delivery.fixture_id == fixid)
+                .OrderBy(i => i.delivery_id)
+                .Select(i => new
                 {
-                    return Request.CreateResponse(HttpStatusCode.NotFound);
-                }
-                var MOMimagepath = db.ManOfTheMatches.
-                    Where(m => m.fixture_id == fixid)
-                    .Select(m => m.image_path)
-                    .FirstOrDefault();
-
-                /*var Deliveryimages =
-                   (from d in db.deliveries
-                    join dm in db.delivery_Image on d.id equals dm.delivery_id
-                    where d.fixture_id == fixid
-                    group d by new { dm.image_path, dm.delivery_id, d.runs_scored, d.wicket_type } into grouped
-                    select new
-                    {
-                        imagepath = grouped.Key.image_path,
-                        deliveriesid = grouped.Key.delivery_id,
-                        socre = grouped.Key.runs_scored.ToString(),
-                        wicket = grouped.Key.wicket_type
-                    }).ToList();*/
-                /*var deliveryWithImages = from d in db.deliveries
-                                         join dm in db.delivery_Image on d.id equals dm.delivery_id
-                                         where d.fixture_id == fixid
-                                         select new { Delivery = d, Image = dm };
-                var query = from di in deliveryWithImages
-                                // Striker details
-                            join strikerPlayer in db.Players on di.Delivery.striker_id equals strikerPlayer.id into strikerJoin
-                            from striker in strikerJoin.DefaultIfEmpty()
-                            join strikerStudent in db.Students on striker.reg_no equals strikerStudent.reg_no into strikerStudentJoin
-                            from strikerStudent in strikerStudentJoin.DefaultIfEmpty()
-
-                                // Non-striker details
-                            join nonStrikerPlayer in db.Players on di.Delivery.non_striker_id equals nonStrikerPlayer.id into nonStrikerJoin
-                            from nonStriker in nonStrikerJoin.DefaultIfEmpty()
-                            join nonStrikerStudent in db.Students on nonStriker.reg_no equals nonStrikerStudent.reg_no into nonStrikerStudentJoin
-                            from nonStrikerStudent in nonStrikerStudentJoin.DefaultIfEmpty()
-
-                                // Bowler details
-                            join bowlerPlayer in db.Players on di.Delivery.bowler_id equals bowlerPlayer.id into bowlerJoin
-                            from bowler in bowlerJoin.DefaultIfEmpty()
-                            join bowlerStudent in db.Students on bowler.reg_no equals bowlerStudent.reg_no into bowlerStudentJoin
-                            from bowlerStudent in bowlerStudentJoin.DefaultIfEmpty()
-
-                                // Dismissed player details (if applicable)
-                            join dismissedPlayer in db.Players on di.Delivery.dismissed_player_id equals dismissedPlayer.id into dismissedJoin
-                            from dismissed in dismissedJoin.DefaultIfEmpty()
-                            join dismissedStudent in db.Students on dismissed.reg_no equals dismissedStudent.reg_no into dismissedStudentJoin
-                            from dismissedStudent in dismissedStudentJoin.DefaultIfEmpty()
-
-                                // Fielder details (if applicable)
-                            join fielderPlayer in db.Players on di.Delivery.fielder_id equals fielderPlayer.id into fielderJoin
-                            from fielder in fielderJoin.DefaultIfEmpty()
-                            join fielderStudent in db.Students on fielder.reg_no equals fielderStudent.reg_no into fielderStudentJoin
-                            from fielderStudent in fielderStudentJoin.DefaultIfEmpty()
-
-                            select new
-                            {
-                                // Delivery and Image Info
-                                imagepath = di.Image.image_path,
-                                deliveriesid = di.Delivery.id,
-                                score = di.Delivery.runs_scored.ToString(),
-                                wicket = di.Delivery.wicket_type,
-
-                                // Player Details
-                                StrikerId = di.Delivery.striker_id,
-                                StrikerName = strikerStudent != null ? strikerStudent.name : "Unknown",
-                                NonStrikerId = di.Delivery.non_striker_id,
-                                NonStrikerName = nonStrikerStudent != null ? nonStrikerStudent.name : "Unknown",
-                                BowlerId = di.Delivery.bowler_id,
-                                BowlerName = bowlerStudent != null ? bowlerStudent.name : "Unknown",
-                                DismissedPlayerId = di.Delivery.dismissed_player_id,
-                                DismissedPlayerName = dismissedStudent != null ? dismissedStudent.name : "Unknown",
-                                FielderId = di.Delivery.fielder_id,
-                                FielderName = fielderStudent != null ? fielderStudent.name : "Unknown"
-                            };*/
-                // 1. First get all deliveries with their images for the given fixture
-                var deliveryWithImages =
-                    from d in db.deliveries
-                    join dm in db.delivery_Image on d.id equals dm.delivery_id
-                    where d.fixture_id == fixid
-                    select new { Delivery = d, Image = dm };
-
-                // 2. Define base query for player-student joins
-                var baseQuery =
-                    from di in deliveryWithImages
-                    select di;
-
-                // 3. Handle STRIKER details (batsman facing the ball)
-                var withStrikerDetails =
-                    from di in baseQuery
-                    join strikerPlayer in db.Players on di.Delivery.striker_id equals strikerPlayer.id into strikerJoin
-                    from striker in strikerJoin.DefaultIfEmpty() // Left join
-                    join strikerStudent in db.Students on striker.reg_no equals strikerStudent.reg_no into strikerStudentJoin
-                    from strikerStudent in strikerStudentJoin.DefaultIfEmpty()
-                    select new
-                    {
-                        Base = di,
-                        StrikerPlayer = striker,
-                        StrikerStudent = strikerStudent
-                    };
-
-                // 4. Add NON-STRIKER details (batsman at opposite end)
-                var withNonStrikerDetails =
-                    from temp in withStrikerDetails
-                    join nonStrikerPlayer in db.Players on temp.Base.Delivery.non_striker_id equals nonStrikerPlayer.id into nonStrikerJoin
-                    from nonStriker in nonStrikerJoin.DefaultIfEmpty()
-                    join nonStrikerStudent in db.Students on nonStriker.reg_no equals nonStrikerStudent.reg_no into nonStrikerStudentJoin
-                    from nonStrikerStudent in nonStrikerStudentJoin.DefaultIfEmpty()
-                    select new
-                    {
-                        temp.Base,
-                        temp.StrikerPlayer,
-                        temp.StrikerStudent,
-                        NonStrikerPlayer = nonStriker,
-                        NonStrikerStudent = nonStrikerStudent
-                    };
-
-                // 5. Add BOWLER details (player bowling the delivery)
-                var withBowlerDetails =
-                    from temp in withNonStrikerDetails
-                    join bowlerPlayer in db.Players on temp.Base.Delivery.bowler_id equals bowlerPlayer.id into bowlerJoin
-                    from bowler in bowlerJoin.DefaultIfEmpty()
-                    join bowlerStudent in db.Students on bowler.reg_no equals bowlerStudent.reg_no into bowlerStudentJoin
-                    from bowlerStudent in bowlerStudentJoin.DefaultIfEmpty()
-                    select new
-                    {
-                        temp.Base,
-                        temp.StrikerPlayer,
-                        temp.StrikerStudent,
-                        temp.NonStrikerPlayer,
-                        temp.NonStrikerStudent,
-                        BowlerPlayer = bowler,
-                        BowlerStudent = bowlerStudent
-                    };
-
-                // 6. Add DISMISSED PLAYER details (if wicket falls)
-                var withDismissedDetails =
-                    from temp in withBowlerDetails
-                    join dismissedPlayer in db.Players on temp.Base.Delivery.dismissed_player_id equals dismissedPlayer.id into dismissedJoin
-                    from dismissed in dismissedJoin.DefaultIfEmpty()
-                    join dismissedStudent in db.Students on dismissed.reg_no equals dismissedStudent.reg_no into dismissedStudentJoin
-                    from dismissedStudent in dismissedStudentJoin.DefaultIfEmpty()
-                    select new
-                    {
-                        temp.Base,
-                        temp.StrikerPlayer,
-                        temp.StrikerStudent,
-                        temp.NonStrikerPlayer,
-                        temp.NonStrikerStudent,
-                        temp.BowlerPlayer,
-                        temp.BowlerStudent,
-                        DismissedPlayer = dismissed,
-                        DismissedStudent = dismissedStudent
-                    };
-
-                // 7. Add FIELDER details (catcher/thrower for dismissal)
-                var finalQuery =
-                    from temp in withDismissedDetails
-                    join fielderPlayer in db.Players on temp.Base.Delivery.fielder_id equals fielderPlayer.id into fielderJoin
-                    from fielder in fielderJoin.DefaultIfEmpty()
-                    join fielderStudent in db.Students on fielder.reg_no equals fielderStudent.reg_no into fielderStudentJoin
-                    from fielderStudent in fielderStudentJoin.DefaultIfEmpty()
-                    select new
-                    {
-                        // Delivery and Image Info
-                        imagepath = temp.Base.Image.image_path,
-                        deliveriesid = temp.Base.Delivery.id,
-                        score = temp.Base.Delivery.runs_scored.ToString(),
-                        wicket = temp.Base.Delivery.wicket_type,
-                        OverNumber = temp.Base.Delivery.over_number,
-                        BallNumber = temp.Base.Delivery.ball_number,
-
-                        // Player Details
-                        StrikerId = temp.Base.Delivery.striker_id,
-                        StrikerName = temp.StrikerStudent != null ? temp.StrikerStudent.name : "Unknown",
-                        NonStrikerId = temp.Base.Delivery.non_striker_id,
-                        NonStrikerName = temp.NonStrikerStudent != null ? temp.NonStrikerStudent.name : "Unknown",
-                        BowlerId = temp.Base.Delivery.bowler_id,
-                        BowlerName = temp.BowlerStudent != null ? temp.BowlerStudent.name : "Unknown",
-                        DismissedPlayerId = temp.Base.Delivery.dismissed_player_id,
-                        DismissedPlayerName = temp.DismissedStudent != null ? temp.DismissedStudent.name : "Unknown",
-                        FielderId = temp.Base.Delivery.fielder_id,
-                        FielderName = fielderStudent != null ? fielderStudent.name : "Unknown"
-                    };
-
-                // Execute the final query
-                var Deliveryimages = finalQuery.ToList();
-/*                var Deliveryimages = query.ToList();
-*/
-                var playerDetails =
-                    (from p in db.Players
-                     join mm in db.ManOfTheMatches on p.id equals mm.player_id
-                     join s in db.Students on p.reg_no equals s.reg_no
-                     join d in db.deliveries on mm.fixture_id equals d.fixture_id
-                     where mm.fixture_id == fixid
-                     group new { p, d } by new { p.reg_no, studentregno = s.reg_no, s.name, s.section, s.semeno, s.discipline } into grouped
-                     select new
-                     {
-                         studentreg = grouped.Key.studentregno,
-                         name = grouped.Key.name,
-                         section = grouped.Key.section,
-                         semno = grouped.Key.semeno,
-                         discipline = grouped.Key.discipline,
-                         runsscored = grouped.Where(g => g.d.striker_id == g.p.id).Sum(g => g.d.runs_scored),
-                         wickets_taken = grouped.Count(g => g.d.bowler_id == g.p.id &&
-                          (g.d.wicket_type == "Bowled" ||
-                           g.d.wicket_type == "Caught" ||
-                           g.d.wicket_type == "Stumped" ||
-                           g.d.wicket_type == "Hit Wicket"))
-                     }).ToList();
-                if (playerDetails == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound);
-                }
-                var data = new { MOMimagepath, playerDetails, Deliveryimages };
-
-                return Request.CreateResponse(HttpStatusCode.OK, data);
-            }
-            catch (Exception ex)
+                    i.image_path, d = i.delivery
+                }).ToList();
+            var names = Stats.PlayerNames(images.SelectMany(i => new[]
             {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
+                i.d.striker_id ?? 0, i.d.non_striker_id ?? 0, i.d.bowler_id ?? 0, i.d.dismissed_player_id ?? 0, i.d.fielder_id ?? 0
+            }));
+            var deliveryImages = images.Select(i => new
+            {
+                imagepath = i.image_path,
+                deliveriesid = i.d.id,
+                score = (i.d.runs_scored ?? 0).ToString(),
+                wicket = i.d.wicket_type,
+                OverNumber = i.d.over_number,
+                BallNumber = i.d.ball_number,
+                StrikerId = i.d.striker_id,
+                StrikerName = CricketStats.NameOf(names, i.d.striker_id),
+                NonStrikerId = i.d.non_striker_id,
+                NonStrikerName = CricketStats.NameOf(names, i.d.non_striker_id),
+                BowlerId = i.d.bowler_id,
+                BowlerName = CricketStats.NameOf(names, i.d.bowler_id),
+                DismissedPlayerId = i.d.dismissed_player_id,
+                DismissedPlayerName = CricketStats.NameOf(names, i.d.dismissed_player_id),
+                FielderId = i.d.fielder_id,
+                FielderName = CricketStats.NameOf(names, i.d.fielder_id)
+            }).ToList();
+
+            var motm = db.ManOfTheMatches.Where(m => m.fixture_id == fixid).OrderByDescending(m => m.id)
+                .Select(m => new { m.image_path, m.player_id, m.Player.Student }).FirstOrDefault();
+            var playerDetails = new List<object>();
+            if (motm != null && motm.Student != null)
+            {
+                var balls = Stats.ForFixture(fixid);
+                playerDetails.Add(new
+                {
+                    studentreg = motm.Student.reg_no,
+                    motm.Student.name,
+                    motm.Student.section,
+                    semno = motm.Student.semeno,
+                    motm.Student.discipline,
+                    runsscored = balls.Where(b => b.StrikerId == motm.player_id).Sum(b => b.Runs ?? 0),
+                    wickets_taken = balls.Count(b => b.BowlerId == motm.player_id && CricketRules.IsBowlerWicket(b.WicketType))
+                });
             }
+            return Success(new
+            {
+                MOMimagepath = motm == null ? null : motm.image_path,
+                playerDetails,
+                Deliveryimages = deliveryImages
+            });
         }
     }
 }

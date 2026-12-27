@@ -1,203 +1,206 @@
-﻿using SportsWeek.Models;
-using System;
-using System.Collections.Generic;
+﻿using System.Data.Entity.Infrastructure;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Web;
 using System.Web.Http;
+using SportsWeek.DTOs;
+using SportsWeek.Infrastructure;
+using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
 {
-    public class UserController : ApiController
+    public class UserController : SportsApiController
     {
-        SportsWeekdbEntities db = new SportsWeekdbEntities();
-        //return users of applications
-        [HttpGet]
+        private static readonly string[] Roles = { "Admin", "Mod", "Captain", "User" };
+        private const int MinPasswordLength = 8;
+
+        //check the password on the server and return a token for the next requests
+        [HttpPost, AllowAnonymous]
+        public HttpResponseMessage login(LoginDTO input)
+        {
+            var regNo = input == null ? null : (input.registration_no ?? "").Trim();
+            if (string.IsNullOrEmpty(regNo) || string.IsNullOrEmpty(input.password))
+            {
+                return Fail(HttpStatusCode.BadRequest, "Registration number and password are required.");
+            }
+
+            var address = HttpContext.Current == null ? "" : HttpContext.Current.Request.UserHostAddress;
+            var throttleKey = regNo.ToLowerInvariant() + "|" + address;
+            if (LoginThrottle.IsBlocked(throttleKey))
+            {
+                return Fail((HttpStatusCode)429, "Too many wrong attempts. Please try again in 10 minutes.");
+            }
+
+            var user = db.Users.FirstOrDefault(u => u.registration_no == regNo);
+            if (user == null || !PasswordHasher.Verify(input.password, user.password))
+            {
+                LoginThrottle.Failed(throttleKey);
+                return Fail(HttpStatusCode.Unauthorized, "Invalid registration number or password.");
+            }
+            LoginThrottle.Succeeded(throttleKey);
+
+            // Accounts from before hashing was added are upgraded the first time they log in.
+            if (!PasswordHasher.IsHashed(user.password))
+            {
+                user.password = PasswordHasher.Hash(input.password);
+                db.SaveChanges();
+            }
+
+            return Success(new { token = TokenService.Create(user.id), user.id, user.name, user.registration_no, user.role });
+        }
+
+        //return users of application
+        [HttpGet, Authorize(Roles = AdminOnly)]
         public HttpResponseMessage UserList()
         {
-            try
-            {
-                var list = db.Users
-                    .Select(u => new
-                    {
-                        u.id,
-                        u.name,
-                        u.registration_no,
-                        u.password,
-                        u.role
-                    }).ToList();
-                return Request.CreateResponse(HttpStatusCode.OK, list);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.OK, ex.Message);
-            }
+            return Success(db.Users.Select(u => new { u.id, u.name, u.registration_no, u.role }).ToList());
         }
-        // return user on basis of reg number. this is used as login purpose
+
+        //return user on basis of reg number
         [HttpGet]
-        public HttpResponseMessage getById(string id) {
-            try
-            {
-                // Fetch the user with the given id from the database
-
-                var user = db.Users
-                    .Where(u => u.registration_no == id)
-                    .Select(u => new
-                    {
-                        u.id,
-                        u.name,
-                        u.registration_no,
-                        u.password,
-                        u.role
-                    })
-                    .FirstOrDefault();
-
-                if (user == null)
-                {
-                    // If no user is found, return a NotFound response
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "User not found");
-                }
-
-                // Return the user details
-                return Request.CreateResponse(HttpStatusCode.OK, user);
-            }
-            catch (Exception ex)
-            {
-                // Handle exceptions and return an InternalServerError response
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
-        }
-        //post a new user handle registration
-        [HttpPost]
-        public HttpResponseMessage PostUser(User user)
+        public HttpResponseMessage getById(string id)
         {
-            try
+            var user = db.Users.Where(u => u.registration_no == id)
+                .Select(u => new { u.id, u.name, u.registration_no, u.role }).FirstOrDefault();
+            if (!IsAdmin && (user == null || user.id != CurrentUserId))
             {
-                var existingUser = db.Users.FirstOrDefault(u => u.registration_no == user.registration_no);
-                if (existingUser != null) 
-                {
-                    return Request.CreateResponse(HttpStatusCode.Conflict);
-                }
-                var result = db.Users.Add(user);
-                db.SaveChanges();
-                return Request.CreateResponse(HttpStatusCode.OK, "added");
+                return Fail(HttpStatusCode.Forbidden, "You can only view your own account.");
             }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-
-            }
+            return user == null ? Fail(HttpStatusCode.NotFound, "User not found") : Success(user);
         }
-        //update user in user table on basis of reg number
-        [HttpPost]
-        public HttpResponseMessage updateUser(string id,User user)
+
+        //registration: everybody starts as a normal user, only an admin can change the role
+        [HttpPost, AllowAnonymous]
+        public HttpResponseMessage PostUser(UserDTO input)
         {
-            try
+            var name = input == null ? "" : (input.name ?? "").Trim();
+            var regNo = input == null ? "" : (input.registration_no ?? "").Trim();
+            if (name.Length == 0 || name.Length > 100 || regNo.Length == 0 || regNo.Length > 30)
             {
-                var result = db.Users.FirstOrDefault(u => u.registration_no == id);
-                if (result == null) {
-                    return Request.CreateResponse(HttpStatusCode.NotFound);
-                }
-                result.name = user.name;
-                result.role = user.role;
-                result.registration_no = user.registration_no;
-                
-                db.SaveChanges();
-                return Request.CreateResponse(HttpStatusCode.OK, "updated");
+                return Fail(HttpStatusCode.BadRequest, "Name and registration number are required.");
             }
-            catch (Exception ex)
+            if ((input.password ?? "").Length < MinPasswordLength)
             {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
+                return Fail(HttpStatusCode.BadRequest, "Password must be at least " + MinPasswordLength + " characters long.");
+            }
+            if (db.Users.Any(u => u.registration_no == regNo))
+            {
+                return Fail(HttpStatusCode.Conflict, "This registration number is already registered.");
+            }
 
-            }
+            db.Users.Add(new User
+            {
+                name = name,
+                registration_no = regNo,
+                password = PasswordHasher.Hash(input.password),
+                role = "User"
+            });
+            db.SaveChanges();
+            return Success("added");
         }
+
+        //update user on basis of reg number; a password is only changed when one is sent
+        [HttpPost, Authorize(Roles = AdminOnly)]
+        public HttpResponseMessage updateUser(string id, UserDTO input)
+        {
+            var user = db.Users.FirstOrDefault(u => u.registration_no == id);
+            if (user == null) return Fail(HttpStatusCode.NotFound, "User not found");
+
+            var name = input == null ? "" : (input.name ?? "").Trim();
+            var regNo = input == null ? "" : (input.registration_no ?? "").Trim();
+            if (name.Length == 0 || name.Length > 100 || regNo.Length == 0 || regNo.Length > 30 || !Roles.Contains(input.role))
+            {
+                return Fail(HttpStatusCode.BadRequest, "Name, registration number and a valid role are required.");
+            }
+            if (db.Users.Any(u => u.registration_no == regNo && u.id != user.id))
+            {
+                return Fail(HttpStatusCode.Conflict, "Another user already has this registration number.");
+            }
+            if (user.role == "Admin" && input.role != "Admin" && db.Users.Count(u => u.role == "Admin") == 1)
+            {
+                return Fail(HttpStatusCode.Conflict, "The last admin cannot be changed to another role.");
+            }
+            if (!string.IsNullOrEmpty(input.password))
+            {
+                if (input.password.Length < MinPasswordLength)
+                {
+                    return Fail(HttpStatusCode.BadRequest, "Password must be at least " + MinPasswordLength + " characters long.");
+                }
+                user.password = PasswordHasher.Hash(input.password);
+            }
+
+            user.name = name;
+            user.role = input.role;
+            user.registration_no = regNo;
+            db.SaveChanges();
+            return Success("updated");
+        }
+
+        //hash every password that is still stored as plain text (run once after upgrading an old database)
+        [HttpPost, Authorize(Roles = AdminOnly)]
+        public HttpResponseMessage hashOldPasswords()
+        {
+            var changed = 0;
+            foreach (var user in db.Users.ToList())
+            {
+                if (!string.IsNullOrEmpty(user.password) && !PasswordHasher.IsHashed(user.password))
+                {
+                    user.password = PasswordHasher.Hash(user.password);
+                    changed++;
+                }
+            }
+            db.SaveChanges();
+            return Success(new { changed });
+        }
+
         //delete a user on basis of reg number
-        [HttpDelete]
+        [HttpDelete, Authorize(Roles = AdminOnly)]
         public HttpResponseMessage deleteUser(string id)
         {
+            var user = db.Users.FirstOrDefault(u => u.registration_no == id);
+            if (user == null) return Fail(HttpStatusCode.NotFound, "User not found");
+            if (user.id == CurrentUserId) return Fail(HttpStatusCode.Conflict, "You cannot delete your own account.");
+
+            db.Users.Remove(user);
             try
             {
-                var user = db.Users.FirstOrDefault(u => u.registration_no == id);
-
-                if (user == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "User not found");
-                }
-
-                db.Users.Remove(user);
                 db.SaveChanges();
-
-                return Request.CreateResponse(HttpStatusCode.OK, "User deleted successfully");
             }
-            catch (Exception ex)
+            catch (DbUpdateException)
             {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
+                return Fail(HttpStatusCode.Conflict, "This user has teams, sports or notifications and cannot be deleted.");
             }
+            return Success("User deleted successfully");
         }
-        // return list of user with role Mod and sports that are assigned to them on basis of recent session
-        [HttpGet]
-        public HttpResponseMessage getEventManagers() 
-        {
-            try
-            {
-                var latestSession = db.Sessions.OrderByDescending(s => s.end_date).FirstOrDefault();
-                var eventmanagers = from User in db.Users
-                                    join SessionSport in db.SessionSports on User.id equals SessionSport.managed_by
-                                    join sport in db.Sports on SessionSport.sports_id equals sport.id
-                                    where User.role == "Mod" && SessionSport.session_id == latestSession.id
-                                    select new 
-                                    {
-                                      User.name, 
-                                      User.registration_no, 
-                                      Sport = sport.game 
-                                    };
-                return Request.CreateResponse(HttpStatusCode.OK, eventmanagers);
 
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+        //event managers of the current session with the sport assigned to them
+        [HttpGet, Authorize(Roles = AdminOnly)]
+        public HttpResponseMessage getEventManagers()
+        {
+            var session = CurrentSession();
+            if (session == null) return Fail(HttpStatusCode.NotFound, "No session found.");
+            return Success(db.SessionSports
+                .Where(s => s.session_id == session.id && s.User.role == "Mod")
+                .Select(s => new { s.User.name, s.User.registration_no, Sport = s.Sport.game }).ToList());
         }
-        //get gender of user
+
+        //gender of the logged-in user
         [HttpGet]
-        public HttpResponseMessage HandleUser(int userId)
+        public HttpResponseMessage HandleUser()
         {
-            try 
-            {
-                var user = db.Users.FirstOrDefault(u=>u.id == userId);
-                var stdData = db.Students.Where(s=>s.reg_no==user.registration_no).Select(p=>p.gender  ).ToList();
-                return Request.CreateResponse(HttpStatusCode.OK, stdData);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            var regNo = CurrentRegNo;
+            return Success(db.Students.Where(s => s.reg_no == regNo).Select(s => s.gender).ToList());
         }
-        //get sport name
-        [HttpGet]
-        public HttpResponseMessage getEmSport(int id)
+
+        //name of the sport the logged-in event manager runs
+        [HttpGet, Authorize(Roles = Staff)]
+        public HttpResponseMessage getEmSport()
         {
-
-            try
-            {
-                var em = db.Users.FirstOrDefault(v => v.id == id);
-
-                var sportcheck = db.SessionSports.FirstOrDefault(sc => sc.managed_by == em.id);
-
-                if (sportcheck == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "No Sport Assigned yet");
-                }
-
-                var emsport = db.Sports.FirstOrDefault(es => es.id == sportcheck.sports_id);
-                return Request.CreateResponse(HttpStatusCode.OK, emsport.game);
-
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            var managed = ManagedSport();
+            return managed == null
+                ? Fail(HttpStatusCode.NotFound, "No sport assigned yet")
+                : Success(managed.Sport.game);
         }
     }
 }

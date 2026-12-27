@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests the rules and security code. The files are linked, so no database or web server is needed. -->
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" PrivateAssets="all" />
+    <Reference Include="System.Configuration" />
+    <Reference Include="System.Web" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\SportsWeek\Infrastructure\AppConfig.cs" LinkBase="Linked" />
+    <Compile Include="..\SportsWeek\Infrastructure\CricketRules.cs" LinkBase="Linked" />
+    <Compile Include="..\SportsWeek\Infrastructure\ImageStore.cs" LinkBase="Linked" />
+    <Compile Include="..\SportsWeek\Infrastructure\LoginThrottle.cs" LinkBase="Linked" />
+    <Compile Include="..\SportsWeek\Infrastructure\MatchRules.cs" LinkBase="Linked" />
+    <Compile Include="..\SportsWeek\Infrastructure\PasswordHasher.cs" LinkBase="Linked" />
+    <Compile Include="..\SportsWeek\Infrastructure\TokenService.cs" LinkBase="Linked" />
+  </ItemGroup>
+</Project>
