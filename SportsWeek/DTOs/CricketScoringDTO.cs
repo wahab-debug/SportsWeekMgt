@@ -27,9 +27,10 @@ namespace SportsWeek.DTOs
         public string extras { get; set; }
         public int extra_runs { get; set; }
         public string wicket_type { get; set; }
-        public int dismissed_player_id { get; set; }
-        public int fielder_id { get; set; }
+        public int? dismissed_player_id { get; set; }
+        public int? fielder_id { get; set; }
         public string image_Path { get; set; }
+        public int? deliveries_before { get; set; }
 
 
     }
@@ -41,7 +42,7 @@ namespace SportsWeek.DTOs
 
     public class PointBaseDTO
     {
-        public string teamName { get; set; }
+        public int teamid { get; set; }
         public int setsWon { get; set; }
         public int fixture_id { get; set; }
     }

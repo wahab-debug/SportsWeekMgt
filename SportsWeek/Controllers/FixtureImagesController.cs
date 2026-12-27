@@ -1,6 +1,4 @@
-﻿using Microsoft.AspNetCore.Http;
-using SportsWeek.Models;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -8,160 +6,57 @@ using System.Net;
 using System.Net.Http;
 using System.Web;
 using System.Web.Http;
+using SportsWeek.Infrastructure;
+using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
 {
-    public class FixtureImagesController : ApiController
+    public class FixtureImagesController : SportsApiController
     {
-        SportsWeekdbEntities db = new SportsWeekdbEntities();
+        private const string Folder = "~/Resources/uploads/fixtures";
+        private const string StoredUrl = "/uploads/fixtures/";
 
-        [HttpPost]
+        [HttpPost, Authorize(Roles = Staff)]
         public HttpResponseMessage UploadImage(int fixturesId)
         {
-            try
+            var fixture = db.Fixtures.FirstOrDefault(f => f.id == fixturesId);
+            if (fixture == null) return Fail(HttpStatusCode.NotFound, "Match not found.");
+            if (!CanManage(fixture.sessionSport_id)) return Fail(HttpStatusCode.Forbidden, "You do not manage this match.");
+
+            // Read and check every file first, so either all of them are saved or none.
+            var files = HttpContext.Current.Request.Files;
+            var images = new List<byte[]>();
+            for (var i = 0; i < files.Count; i++)
             {
-                // Get the files from the request (multiple files support)
-                var httpRequest = HttpContext.Current.Request;
-                var fixtureImages = httpRequest.Files;
-
-
-                // Check if no files are uploaded
-                if (fixtureImages.Count == 0)
+                if (files[i].ContentLength > ImageStore.MaxBytes) images.Add(null);
+                else
                 {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "No images uploaded.");
+                    var bytes = new byte[files[i].ContentLength];
+                    using (var buffer = new MemoryStream(bytes)) files[i].InputStream.CopyTo(buffer);
+                    images.Add(bytes);
                 }
-
-                // Define valid image extensions
-                var validExtensions = new List<string>
-                                            {
-                                                ".jpeg", ".jpg", ".png", ".webp", ".gif"
-                                            };
-
-                // Check if the fixture exists using your database context
-                var fixtureExists = db.Fixtures.Any(f => f.id == fixturesId);
-                if (!fixtureExists)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "Fixture not found.");
-                }
-
-                // List to hold the image paths to return in the response
-                var imagePaths = new List<string>();
-
-                for (int i = 0; i < fixtureImages.Count; i++)
-                {
-                    var fixtureImage = fixtureImages[i];
-
-                    // Check if the file is valid
-                    if (fixtureImage == null || fixtureImage.ContentLength == 0)
-                    {
-                        continue; // Skip invalid files
-                    }
-
-                    // Check if the file extension is valid
-                    var extension = Path.GetExtension(fixtureImage.FileName).ToLower();
-                    if (!validExtensions.Contains(extension))
-                    {
-                        continue; // Skip invalid files
-                    }
-
-                    // Generate a unique file name for each image
-                    var fileName = Guid.NewGuid() + extension;
-
-                    // Define the upload path for the image inside Resources/uploads/fixtures
-                    var uploadPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Resources", "uploads", "fixtures");
-
-                    // Ensure the directory exists
-                    if (!Directory.Exists(uploadPath))
-                    {
-                        Directory.CreateDirectory(uploadPath);
-                    }
-
-                    // Full file path to save the image
-                    var filePath = Path.Combine(uploadPath, fileName);
-
-                    // Save the image to the file system
-                    fixtureImage.SaveAs(filePath);
-
-                    // Create a record for the image in the FixturesImages table
-                    var fixtureImageRecord = new FixturesImage
-                    {
-                        fixtures_id = fixturesId,
-                        image_path = "/uploads/fixtures/" + fileName // Save relative path in the database
-                    };
-
-                    // Add the image record to the database and save changes
-                    db.FixturesImages.Add(fixtureImageRecord);
-                    db.SaveChanges();
-
-                    // Add the image path to the list to return in the response
-                    imagePaths.Add(fixtureImageRecord.image_path);
-                }
-
-                // Check if any images were successfully uploaded
-                if (imagePaths.Count == 0)
-                {
-                    return Request.CreateResponse(HttpStatusCode.BadRequest, "No valid images uploaded.");
-                }
-
-                // Return the image paths as a response
-                return Request.CreateResponse(HttpStatusCode.OK, imagePaths);
             }
-            catch (Exception ex)
+            if (images.Count == 0 || images.Any(b => ImageStore.DetectExtension(b) == null))
             {
-                // Handle any unexpected errors
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, "An error occurred: " + ex.Message);
+                return Fail(HttpStatusCode.BadRequest, "Choose JPG, PNG, GIF or WebP images of 5 MB at most.");
             }
+
+            var paths = images.Select(b => StoredUrl + ImageStore.Save(b, Folder)).ToList();
+            foreach (var path in paths)
+            {
+                db.FixturesImages.Add(new FixturesImage { fixtures_id = fixturesId, image_path = path });
+            }
+            db.SaveChanges();
+            return Success(paths);
         }
-       
-        [HttpGet]
+
+        //web paths of all pictures of a match (an empty list when there are none)
+        [HttpGet, AllowAnonymous]
         public HttpResponseMessage GetImages(int fixturesId)
         {
-            try
-            {
-                // Retrieve all image records based on the fixtureId
-                var fixtureImageRecords = db.FixturesImages.Where(f => f.fixtures_id == fixturesId).ToList();
-
-                if (fixtureImageRecords == null || !fixtureImageRecords.Any())
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No images found for the given fixture.");
-                }
-
-                // Create a list of image file paths
-                var imagePaths = new List<string>();
-
-                foreach (var fixtureImageRecord in fixtureImageRecords)
-                {
-                    // Get the full file path from the database (the relative path)
-                    var imagePath = Path.Combine("Resources", "uploads", "fixtures", Path.GetFileName(fixtureImageRecord.image_path));
-                    var actualPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, imagePath);
-
-                    // Check if the file exists
-                    if (!File.Exists(actualPath))
-                    {
-                        continue; // Skip this image if it doesn't exist
-                    }
-
-                    // Add the valid image path to the list
-                    imagePaths.Add(imagePath);
-                }
-
-                // If no valid images were found
-                if (!imagePaths.Any())
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No valid images found for the given fixture.");
-                }
-
-                // Return the image file paths as a response (you can modify this to return the files as well)
-                var response = Request.CreateResponse(HttpStatusCode.OK, imagePaths);
-
-                return response;
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, "An error occurred: " + ex.Message);
-            }
+            var stored = db.FixturesImages.Where(f => f.fixtures_id == fixturesId && f.image_path != null && f.image_path != "")
+                .OrderBy(f => f.id).Select(f => f.image_path).ToList();
+            return Success(stored.Select(p => "Resources" + StoredUrl + p.Split('/', '\\').Last()).ToList());
         }
-
-
     }
 }
