@@ -219,6 +219,7 @@
     <Compile Include="Infrastructure\RateLimit.cs" />
     <Compile Include="Infrastructure\RateLimiter.cs" />
     <Compile Include="Infrastructure\LoginCookie.cs" />
+    <Compile Include="Infrastructure\Compression.cs" />
     <Compile Include="Infrastructure\BackupService.cs" />
     <Compile Include="Infrastructure\CricketRules.cs" />
     <Compile Include="Infrastructure\CricketStats.cs" />

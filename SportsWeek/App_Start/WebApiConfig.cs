@@ -15,6 +15,10 @@ namespace SportsWeek
             config.IncludeErrorDetailPolicy = IncludeErrorDetailPolicy.Never;
             config.MessageHandlers.Add(new SafeErrorHandler());
 
+            config.MessageHandlers.Add(new RateLimitHandler());
+            config.MessageHandlers.Add(new GzipHandler());
+            config.MessageHandlers.Add(new CacheClearHandler());
+
             // Login is required unless an action says [AllowAnonymous].
             config.MessageHandlers.Add(new TokenAuthenticationHandler());
             config.Filters.Add(new AuthorizeAttribute());

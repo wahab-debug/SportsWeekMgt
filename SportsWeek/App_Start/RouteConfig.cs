@@ -14,9 +14,11 @@ namespace SportsWeek
             routes.IgnoreRoute("{resource}.axd/{*pathInfo}");
 
             routes.MapRoute(
-                name: "Default",
-                url: "{controller}/{action}/{id}",
-                defaults: new { controller = "Home", action = "Index", id = UrlParameter.Optional }
+                // Addresses without a file extension belong to the website, except those of the API and the uploads.
+                name: "Website",
+                url: "{*path}",
+                defaults: new { controller = "Home", action = "Index", path = "" },
+                constraints: new { path = @"^(?!(api|uploads|Resources)(/|$))[^.]*$" }
             );
         }
     }
