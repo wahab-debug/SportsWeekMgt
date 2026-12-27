@@ -20,7 +20,7 @@ namespace SportsWeek.Controllers
         }
 
         /* get all teams of latest session which are approved*/
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage getTeams()
         {
             var session = CurrentSession();
@@ -189,7 +189,7 @@ namespace SportsWeek.Controllers
         }
 
         //gets name and id of teams that are playing match for a fixture id
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage playingTeams(int fixtureId)
         {
             var fixture = db.Fixtures.FirstOrDefault(f => f.id == fixtureId);

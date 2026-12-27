@@ -51,7 +51,7 @@ namespace SportsWeek.Controllers
         }
 
         //web paths of all pictures of a match (an empty list when there are none)
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage GetImages(int fixturesId)
         {
             var stored = db.FixturesImages.Where(f => f.fixtures_id == fixturesId && f.image_path != null && f.image_path != "")

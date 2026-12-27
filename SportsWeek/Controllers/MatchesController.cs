@@ -38,7 +38,7 @@ namespace SportsWeek.Controllers
         }
 
         //get match schedules of a sport in the current session
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage getMatches(string sportName)
         {
             var session = CurrentSession();
@@ -48,7 +48,7 @@ namespace SportsWeek.Controllers
         }
 
         //get match schedules of a sport in any session (an empty list when nothing is scheduled yet)
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage getMatchesbySessionSport(int sessionSportID)
         {
             return Success(MatchList(db.Fixtures.Where(f => f.sessionSport_id == sessionSportID)));

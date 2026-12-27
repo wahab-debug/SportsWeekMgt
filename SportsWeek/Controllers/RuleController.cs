@@ -2,6 +2,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Web.Http;
+using SportsWeek.Infrastructure;
 using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
@@ -9,7 +10,7 @@ namespace SportsWeek.Controllers
     public class RuleController : SportsApiController
     {
         //return rule of specific sport
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage viewRules(int sportId)
         {
             var rule = db.Rules.Where(r => r.sport_id == sportId).Select(r => new { r.rule_of_game }).FirstOrDefault();

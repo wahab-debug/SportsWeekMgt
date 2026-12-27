@@ -13,7 +13,7 @@ namespace SportsWeek.Controllers
     {
         private const int MaxScore = 999;
 
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage matchScores(int matchId)
         {
             var fixture = db.Fixtures.FirstOrDefault(m => m.id == matchId);

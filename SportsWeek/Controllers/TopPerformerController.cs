@@ -31,14 +31,14 @@ namespace SportsWeek.Controllers
         }
 
         //top goal scorers of a session
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage topPerformers(int sessionId)
         {
             return Success(TopGoalScorers(sessionId));
         }
 
         //winners, runners-up and best players of a session
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage sessionGistforAdmin(int sessionId)
         {
             var finals = db.Fixtures

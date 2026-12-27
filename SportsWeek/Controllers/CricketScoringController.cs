@@ -152,7 +152,7 @@ namespace SportsWeek.Controllers
             return Success("Man of the Match added successfully.");
         }
 
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage getMatchScore(int matchId)
         {
             var fixture = db.Fixtures.FirstOrDefault(f => f.id == matchId);
@@ -236,7 +236,7 @@ namespace SportsWeek.Controllers
         }
 
         //fetch bowlers and overs with wickets of a match
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage bowlingStatsPerMatch(int fixtureId)
         {
             var fixture = db.Fixtures.FirstOrDefault(f => f.id == fixtureId);
@@ -246,25 +246,25 @@ namespace SportsWeek.Controllers
                 fixture.Team == null ? "" : fixture.Team.Tname, fixture.Team1 == null ? "" : fixture.Team1.Tname));
         }
 
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage topWicketTaker(int sessionId)
         {
             return Success(Stats.TopWicketTakers(Stats.ForSession(sessionId)));
         }
 
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage topScorer(int sessionId)
         {
             return Success(Stats.TopScorers(Stats.ForSession(sessionId)));
         }
 
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage BestPlayer(int sessionId)
         {
             return Success(Stats.BestPlayers(Stats.ForSession(sessionId)));
         }
 
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage ballByballData(int specificFixtureId)
         {
             var fixture = db.Fixtures.Where(f => f.id == specificFixtureId).Select(f => new { f.team1_id, f.team2_id }).FirstOrDefault();
@@ -306,7 +306,7 @@ namespace SportsWeek.Controllers
         }
 
         //pictures of a match with the man of the match
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage GetImagePath(int fixid)
         {
             var images = db.delivery_Image.Where(i => i.delivery.fixture_id == fixid)

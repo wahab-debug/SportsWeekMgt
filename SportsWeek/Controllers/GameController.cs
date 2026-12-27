@@ -2,6 +2,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Web.Http;
+using SportsWeek.Infrastructure;
 using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
@@ -11,7 +12,7 @@ namespace SportsWeek.Controllers
         private static readonly string[] ScoringTypes = { "Cricket", "goalbase", "pointbase", "turnbase" };
 
         //view all games of current session that is being played
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage gameBySession()
         {
             var session = CurrentSession();
@@ -19,7 +20,7 @@ namespace SportsWeek.Controllers
         }
 
         //get all games of whole application
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage getAllgames()
         {
             return Success(db.Sports.Select(s => new { s.game, s.id }).ToList());
@@ -84,7 +85,7 @@ namespace SportsWeek.Controllers
         }
 
         //return type of sport for loading screen of scoring and scoreboard
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage getSportType(int matchid)
         {
             var type = db.Fixtures.Where(f => f.id == matchid).Select(f => f.SessionSport.Sport.scoring_type).FirstOrDefault();
@@ -92,7 +93,7 @@ namespace SportsWeek.Controllers
         }
 
         //take sessionid and return sports offered in that session
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage gamesBySessionID(int sessionId)
         {
             return Success(db.SessionSports.Where(s => s.session_id == sessionId).Select(s => new

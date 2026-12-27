@@ -3,6 +3,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Web.Http;
+using SportsWeek.Infrastructure;
 using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
@@ -48,7 +49,7 @@ namespace SportsWeek.Controllers
             return Success("Event added successfully.");
         }
 
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage getMatchEvents(int matchId)
         {
             return Success((from e in db.Match_Events

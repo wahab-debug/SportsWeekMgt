@@ -2,6 +2,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Web.Http;
+using SportsWeek.Infrastructure;
 using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
@@ -9,7 +10,7 @@ namespace SportsWeek.Controllers
     public class SessionController : SportsApiController
     {
         //return all sessions ever played
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage sessionList()
         {
             return Success(db.Sessions.OrderByDescending(s => s.start_date).ThenByDescending(s => s.id)
@@ -17,7 +18,7 @@ namespace SportsWeek.Controllers
         }
 
         //return name of current session
-        [HttpGet, AllowAnonymous]
+        [HttpGet, AllowAnonymous, CachedRead]
         public HttpResponseMessage currentSession()
         {
             var session = CurrentSession();
