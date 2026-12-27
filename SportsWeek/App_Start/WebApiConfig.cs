@@ -1,8 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Web.Http;
+﻿using System.Web.Http;
 using System.Web.Http.Cors;
+using SportsWeek.Infrastructure;
 
 namespace SportsWeek
 {
@@ -10,14 +8,18 @@ namespace SportsWeek
     {
         public static void Register(HttpConfiguration config)
         {
-            // Web API configuration and services
-            var corsAttr = new EnableCorsAttribute(origins: "*", headers: "*", methods: "*");
-            config.EnableCors(corsAttr);
+            // Only our own website may call the API from a browser (AllowedOrigins setting).
+            config.EnableCors(new EnableCorsAttribute(AppConfig.AllowedOrigins, headers: "*", methods: "*"));
 
+            // Error details go to the server log, never to the caller.
+            config.IncludeErrorDetailPolicy = IncludeErrorDetailPolicy.Never;
+            config.MessageHandlers.Add(new SafeErrorHandler());
 
-            // Web API routes
+            // Login is required unless an action says [AllowAnonymous].
+            config.MessageHandlers.Add(new TokenAuthenticationHandler());
+            config.Filters.Add(new AuthorizeAttribute());
+
             config.MapHttpAttributeRoutes();
-
             config.Routes.MapHttpRoute(
                 name: "DefaultApi",
                 routeTemplate: "api/{controller}/{action}/{id}",
