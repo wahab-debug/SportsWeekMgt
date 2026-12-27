@@ -20,6 +20,12 @@ namespace SportsWeek.Infrastructure
             return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
         }
 
+        public static int GetInt(string key, int fallback)
+        {
+            int value;
+            return int.TryParse(Get(key), out value) && value > 0 ? value : fallback;
+        }
+
         /// <summary>Plain SQL Server connection string (no Entity Framework metadata).</summary>
         public static string SqlConnectionString
         {

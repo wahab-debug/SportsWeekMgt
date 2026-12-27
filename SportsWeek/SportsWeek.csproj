@@ -210,6 +210,8 @@
     <Compile Include="DTOs\TeamDTOs.cs" />
     <Compile Include="DTOs\UserDTOs.cs" />
     <Compile Include="Infrastructure\AppConfig.cs" />
+    <Compile Include="Infrastructure\RateLimit.cs" />
+    <Compile Include="Infrastructure\RateLimiter.cs" />
     <Compile Include="Infrastructure\CricketRules.cs" />
     <Compile Include="Infrastructure\CricketStats.cs" />
     <Compile Include="Infrastructure\ImageStore.cs" />
