@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Data.Entity;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -103,14 +104,19 @@ namespace SportsWeek.Controllers
         public HttpResponseMessage UpdateFixture(Fixture[] fixtures)
         {
             if (fixtures == null || fixtures.Length == 0) return Fail(HttpStatusCode.BadRequest, "Select at least one match.");
+            // Loaded once for all matches instead of once per match.
+            var ids = fixtures.Where(f => f != null).Select(f => f.id).ToList();
+            var saved = db.Fixtures.Include(f => f.SessionSport).Where(f => ids.Contains(f.id)).ToDictionary(f => f.id);
+            var approvedBySport = saved.Values.Where(f => f.SessionSport != null).Select(f => f.SessionSport).Distinct()
+                .ToDictionary(s => s.id, ApprovedTeamIds);
             foreach (var input in fixtures)
             {
-                var fixture = input == null ? null : db.Fixtures.FirstOrDefault(f => f.id == input.id);
-                if (fixture == null) return Fail(HttpStatusCode.NotFound, "Match not found.");
+                Fixture fixture = null;
+                if (input == null || !saved.TryGetValue(input.id, out fixture) || fixture.SessionSport == null) return Fail(HttpStatusCode.NotFound, "Match not found.");
                 if (!CanManage(fixture.sessionSport_id)) return Fail(HttpStatusCode.Forbidden, "You do not manage this match.");
                 if (fixture.winner_id != null) return Fail(HttpStatusCode.Conflict, "The teams of a started match cannot be changed.");
                 if (input.team1_id == null || input.team2_id == null) return Fail(HttpStatusCode.BadRequest, "Select both teams.");
-                var error = CheckTeams(input.team1_id, input.team2_id, ApprovedTeamIds(fixture.SessionSport));
+                var error = CheckTeams(input.team1_id, input.team2_id, approvedBySport[fixture.SessionSport.id]);
                 if (error != null) return Fail(HttpStatusCode.BadRequest, error);
 
                 fixture.team1_id = input.team1_id;
