@@ -164,6 +164,8 @@ namespace SportsWeek.Controllers
 
             return Success(new
             {
+                team1Name,
+                team2Name,
                 PlayersScore = new
                 {
                     team1Score = BattingCard(balls, names, fixture.team1_id, team1Name),

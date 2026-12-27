@@ -100,6 +100,7 @@ namespace SportsWeek.Controllers
                 id = s.Sport.id,
                 game = s.Sport.game,
                 game_type = s.Sport.game_type,
+                scoring_type = s.Sport.scoring_type,
                 name = s.Session.name,
                 start_date = s.Session.start_date,
                 end_date = s.Session.end_date,
