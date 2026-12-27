@@ -363,3 +363,6 @@ MigrationBackup/
 FodyWeavers.xsd
 # Passwords and keys of this project
 Secrets.config
+
+# Database backups made by the server
+SportsWeek/App_Data/backups/

@@ -66,6 +66,8 @@
       <HintPath>..\packages\System.Buffers.4.5.1\lib\net461\System.Buffers.dll</HintPath>
     </Reference>
     <Reference Include="System.Data" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.IO.Pipelines, Version=5.0.0.2, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\System.IO.Pipelines.5.0.2\lib\net461\System.IO.Pipelines.dll</HintPath>
@@ -201,6 +203,7 @@
     <Compile Include="Controllers\RuleController.cs" />
     <Compile Include="Controllers\ScoringController.cs" />
     <Compile Include="Controllers\SessionController.cs" />
+    <Compile Include="Controllers\BackupController.cs" />
     <Compile Include="Controllers\SportsApiController.cs" />
     <Compile Include="Controllers\TeamController.cs" />
     <Compile Include="Controllers\TopPerformerController.cs" />
@@ -210,9 +213,11 @@
     <Compile Include="DTOs\TeamDTOs.cs" />
     <Compile Include="DTOs\UserDTOs.cs" />
     <Compile Include="Infrastructure\AppConfig.cs" />
+    <Compile Include="Infrastructure\SqlScript.cs" />
     <Compile Include="Infrastructure\RateLimit.cs" />
     <Compile Include="Infrastructure\RateLimiter.cs" />
     <Compile Include="Infrastructure\LoginCookie.cs" />
+    <Compile Include="Infrastructure\BackupService.cs" />
     <Compile Include="Infrastructure\CricketRules.cs" />
     <Compile Include="Infrastructure\CricketStats.cs" />
     <Compile Include="Infrastructure\ImageStore.cs" />
