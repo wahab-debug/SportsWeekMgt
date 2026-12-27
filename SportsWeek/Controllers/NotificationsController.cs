@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Web.Http;
@@ -57,12 +58,25 @@ namespace SportsWeek.Controllers
             return Request.CreateResponse(HttpStatusCode.OK);
         }
 
+        //ids of all matches the logged-in user follows
         [HttpGet]
-        public HttpResponseMessage fetchNotifications()
+        public HttpResponseMessage followedMatches()
         {
             var userId = CurrentUserId;
-            var rows = db.Notifications.Where(n => n.user_id == userId && n.Fixture != null)
-                .OrderBy(n => n.isRead).ThenByDescending(n => n.Fixture.matchDate)
+            return Success(db.Notifications.Where(n => n.user_id == userId && n.fixture_id != null).Select(n => n.fixture_id).ToList());
+        }
+
+        //one page of the followed matches, unread ones first
+        [HttpGet]
+        public HttpResponseMessage fetchNotifications(int page = 1, int pageSize = 20)
+        {
+            var userId = CurrentUserId;
+            pageSize = Math.Max(1, Math.Min(pageSize, 100));
+            page = Math.Max(1, Math.Min(page, 1000000));
+            var followed = db.Notifications.Where(n => n.user_id == userId && n.Fixture != null);
+            var rows = followed
+                .OrderBy(n => n.isRead).ThenByDescending(n => n.Fixture.matchDate).ThenByDescending(n => n.id)
+                .Skip((page - 1) * pageSize).Take(pageSize)
                 .Select(n => new
                 {
                     n.id,
@@ -76,7 +90,7 @@ namespace SportsWeek.Controllers
                     n.Fixture.matchDate,
                     n.Fixture.winner_id
                 }).ToList();
-            return Success(rows.Select(n => new
+            var items = rows.Select(n => new
             {
                 NotificationId = n.id,
                 n.FixtureId,
@@ -91,7 +105,8 @@ namespace SportsWeek.Controllers
                     : !MatchResult.HasWinner(n.winner_id) ? "No winner yet"
                     : n.winner_id == n.team1_id ? n.team1 : n.team2,
                 WinnerId = MatchResult.HasWinner(n.winner_id) ? n.winner_id : 0
-            }).ToList());
+            }).ToList();
+            return Success(new { total = followed.Count(), items });
         }
     }
 }

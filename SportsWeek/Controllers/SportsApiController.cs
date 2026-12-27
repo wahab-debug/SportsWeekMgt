@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Claims;
@@ -100,6 +101,14 @@ namespace SportsWeek.Controllers
             var ids = playerIds.Where(p => p != null).Select(p => p.Value).Distinct().ToList();
             return db.Players.Count(p => ids.Contains(p.id) &&
                 (p.team_id == fixture.team1_id || p.team_id == fixture.team2_id)) == ids.Count;
+        }
+
+        /// <summary>One page of a list with the number of all rows. The query must be ordered.</summary>
+        protected static object Page<T>(IQueryable<T> query, int page, int pageSize, int maxPageSize = 100)
+        {
+            pageSize = Math.Max(1, Math.Min(pageSize, maxPageSize));
+            page = Math.Max(1, Math.Min(page, 1000000));
+            return new { total = query.Count(), items = query.Skip((page - 1) * pageSize).Take(pageSize).ToList() };
         }
 
         protected HttpResponseMessage Success(object data)

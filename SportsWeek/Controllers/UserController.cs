@@ -1,4 +1,5 @@
 ﻿using System.Data.Entity.Infrastructure;
+using System.Data.Entity.SqlServer;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -52,11 +53,27 @@ namespace SportsWeek.Controllers
             return response;
         }
 
-        //return users of application
+        [HttpPost, AllowAnonymous]
+        public HttpResponseMessage logout()
+        {
+            var response = Request.CreateResponse(HttpStatusCode.OK);
+            LoginCookie.Clear(response, Request);
+            return response;
+        }
+
+        //one page of the users; search looks in the name and the registration number
         [HttpGet, Authorize(Roles = AdminOnly)]
         public HttpResponseMessage UserList(string search = null, string role = null, int page = 1, int pageSize = 25)
         {
-            return Success(db.Users.Select(u => new { u.id, u.name, u.registration_no, u.role }).ToList());
+            var users = db.Users.AsQueryable();
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                search = search.Trim();
+                users = users.Where(u => SqlFunctions.CharIndex(search, u.name) > 0 || SqlFunctions.CharIndex(search, u.registration_no) > 0);
+            }
+            if (!string.IsNullOrWhiteSpace(role)) users = users.Where(u => u.role == role);
+            return Success(Page(users.OrderBy(u => u.name).ThenBy(u => u.id)
+                .Select(u => new { u.id, u.name, u.registration_no, u.role }), page, pageSize));
         }
 
         //return user on basis of reg number
