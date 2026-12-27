@@ -67,5 +67,32 @@ namespace SportsWeek.Tests
             LoginThrottle.Succeeded("user|address");
             Assert.False(LoginThrottle.IsBlocked("user|address"));
         }
+
+        [Fact]
+        public void Requests_are_limited_per_address_and_minute()
+        {
+            var limiter = new RateLimiter(2);
+            var now = new DateTime(2027, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+            Assert.True(limiter.Allow("a", now));
+            Assert.True(limiter.Allow("a", now.AddSeconds(30)));
+            Assert.False(limiter.Allow("a", now.AddSeconds(59)));
+            Assert.True(limiter.Allow("b", now.AddSeconds(59)));
+            Assert.True(limiter.Allow("a", now.AddSeconds(60)));
+        }
+
+        [Fact]
+        public void Backup_values_are_written_as_safe_sql()
+        {
+            Assert.Equal("NULL", SqlScript.Literal(DBNull.Value));
+            Assert.Equal("1", SqlScript.Literal(true));
+            Assert.Equal("1.5", SqlScript.Literal(1.5));
+            Assert.Equal("0x01FF", SqlScript.Literal(new byte[] { 1, 255 }));
+            Assert.Equal("'2027-01-02T03:04:05.006'", SqlScript.Literal(new DateTime(2027, 1, 2, 3, 4, 5, 6)));
+            Assert.Equal("N'O''Neill'", SqlScript.Literal("O'Neill"));
+            // A line with only GO would split the script in two.
+            Assert.DoesNotContain("\n", SqlScript.Literal("a\nGO\nb"));
+            Assert.DoesNotContain("$(", SqlScript.Literal("$(x)"));
+            Assert.Equal("[a]]b]", SqlScript.Name("a]b"));
+        }
     }
 }
