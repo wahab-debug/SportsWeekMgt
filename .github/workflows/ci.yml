@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - uses: NuGet/setup-nuget@v2
+      - name: Restore
+        run: nuget restore SportsWeek/packages.config -PackagesDirectory packages
+      - name: Build API
+        run: msbuild SportsWeek/SportsWeek.csproj /p:Configuration=Release /p:VisualStudioVersion=17.0 /v:m
+      - name: Test
+        run: dotnet test SportsWeek.Tests
