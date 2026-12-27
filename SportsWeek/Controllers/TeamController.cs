@@ -1,387 +1,225 @@
-﻿using SportsWeek.DTOs;
-using SportsWeek.Models;
-using System;
-using System.Collections.Generic;
-using System.Data.Entity;
+﻿using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Security.Cryptography.X509Certificates;
 using System.Web.Http;
+using SportsWeek.DTOs;
+using SportsWeek.Infrastructure;
+using SportsWeek.Models;
 
 namespace SportsWeek.Controllers
 {
-    public class TeamController : ApiController
+    public class TeamController : SportsApiController
     {
-        SportsWeekdbEntities db = new SportsWeekdbEntities();
-        /* get all teams of latest session which are approved*/
-        [HttpGet]
-        public HttpResponseMessage getTeams() 
-        {
-            try 
-            {
-                var latestSession = db.Sessions.OrderByDescending(s => s.end_date).FirstOrDefault();
-                var teamList = db.Teams.
-                    Where( t=> t.session_id == latestSession.id && t.teamStatus==1).
-                    Select(t => new
-                {
-                    t.Tname,
-                    t.image_path,
-                    t.teamid,
-                    t.className
-                }
-            ).ToList();
-                return Request.CreateResponse(HttpStatusCode.OK, teamList);
-            }
-            catch 
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError);
+        // Logos are stored inside the Teams table, so they are kept smaller than match photos.
+        private const int MaxLogoBytes = 2 * 1024 * 1024;
 
-            }
+        private static bool IsValidLogo(string dataUri)
+        {
+            return string.IsNullOrEmpty(dataUri) || ImageStore.DecodeDataUri(dataUri, MaxLogoBytes) != null;
         }
+
+        /* get all teams of latest session which are approved*/
+        [HttpGet, AllowAnonymous]
+        public HttpResponseMessage getTeams()
+        {
+            var session = CurrentSession();
+            var sessionId = session == null ? 0 : session.id;
+            return Success(db.Teams.Where(t => t.session_id == sessionId && t.teamStatus == 1)
+                .Select(t => new { t.Tname, t.image_path, t.teamid, t.className }).ToList());
+        }
+
         //get a specific team details based on its team id
         [HttpGet]
-        public HttpResponseMessage getByTeamId(int teamid) {
-            try
-            {
-                var teamList = db.Teams.
-                    Where(t => t.teamid == teamid).
-                    Select(t => new
-                    {
-                        t.Tname,
-                        t.image_path,
-                        t.teamid,
-                        t.className,
-                        t.session_id,
-                        t.captain_id,
-                        t.sport_id,
-                        t.teamStatus
-                    }
-            ).ToList();
-                
-                return Request.CreateResponse(HttpStatusCode.OK, teamList);
-            }
-            catch
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError);
-
-            }
+        public HttpResponseMessage getByTeamId(int teamid)
+        {
+            return Success(db.Teams.Where(t => t.teamid == teamid)
+                .Select(t => new
+                {
+                    t.Tname, t.image_path, t.teamid, t.className, t.session_id, t.captain_id, t.sport_id, t.teamStatus
+                }).ToList());
         }
-        //add team to latest session and check if team name already exist ----- 9/1/2025-- new logic for team add
+
+        //apply with a team for the current session; the logged-in user becomes its captain
+        //the front end shows a message for each errorcode
         [HttpPost]
-        public HttpResponseMessage postTeam(TeamDTOs teamlist) 
+        public HttpResponseMessage postTeam(TeamDTOs input)
         {
-            try
+            Func<HttpStatusCode, int, HttpResponseMessage> refuse =
+                (status, code) => Request.CreateResponse(status, new { errorcode = code });
+
+            var session = CurrentSession();
+            if (session == null || session.start_date < DateTime.Now)
             {
-                var latestSession = db.Sessions.OrderByDescending(s => s.start_date).FirstOrDefault();
-                if (latestSession == null || latestSession.start_date < DateTime.Now)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, new { errorcode = 1 });//, message = "No active session found." 
-                }
-                // Check if the team name already exists in the session
-                if (db.Teams.Any(t => t.Tname == teamlist.Tname && t.session_id == latestSession.id))
-                {
-                    return Request.CreateResponse(HttpStatusCode.Conflict, new { errorcode = 3 });//, message = "Team with the same name already exists in this session."
-                }
-                //check if Caption exists in user table.
-                var user = db.Users.FirstOrDefault(u => u.id == teamlist.captain_id);
-                if (user == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, new { errorcode = 5 });//, message = "User not found." 
-                }
-                //check if the caption exists in student table.
-                var student = db.Students.FirstOrDefault(s => s.reg_no == user.registration_no);
-                if (student == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, new { errorcode = 6 });//, message = "Student not found."
-                }
-
-                var sport = db.Sports.FirstOrDefault(s => s.id == teamlist.sport_id);
-                if (sport == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, new { errorcode = 7 });//, message = "Sport not found." 
-                }
-
-                // Check if the user is already a captain in the latest session for the same sport
-                if (db.Teams.Any(t => t.captain_id == user.id && t.session_id == latestSession.id && t.sport_id == teamlist.sport_id))
-                {
-                    return Request.CreateResponse(HttpStatusCode.Conflict, new { errorcode = 4 });//, message = "User is already a captain of a team for the same sport in this session."
-                }
-                var maxTeamofSport = db.SessionSports.Where(s => s.sports_id == teamlist.sport_id).First();
-                //  ensure the number of teams for a given session does not exceed the predefined limit
-                if (db.Teams.Where(s => s.session_id == latestSession.id && s.sport_id==teamlist.sport_id).Count()>maxTeamofSport.no_of_teams)
-                {
-                    return Request.CreateResponse(HttpStatusCode.Conflict, new { errorcode = 10 });//, message = "max team error when team are exceeded from max team limit"
-                }
-
-                // Create team
-                var newTeam = new Team
-                {
-                    Tname = teamlist.Tname,
-                    className = teamlist.className,
-                    captain_id = teamlist.captain_id,
-                    session_id = latestSession.id,
-                    sport_id = teamlist.sport_id,
-                    image_path = teamlist.Image_path,
-                    teamStatus = teamlist.teamStatus,
-                    teamGender = student.gender,
-                };
-
-                db.Teams.Add(newTeam);
-                db.SaveChanges();
-
-
-                // Add player data if SingleUser
-                if (teamlist.TeamType == "SingleUser")
-                {
-                    var player = new Player
-                    {
-                        reg_no = student.reg_no,
-                        team_id = newTeam.teamid
-                    };
-
-                    db.Players.Add(player);
-                    db.SaveChanges();
-                    return Request.CreateResponse(HttpStatusCode.Created);
-                }
-                var response = new
-                {
-                    newTeam.teamid,
-                };
-
-                return Request.CreateResponse(HttpStatusCode.OK, response);
+                return refuse(HttpStatusCode.NotFound, 1); // enrolment closes when the session starts
             }
-            catch (Exception ex)
+            var name = input == null ? "" : (input.Tname ?? "").Trim();
+            var className = input == null ? "" : (input.className ?? "").Trim();
+            if (name.Length == 0 || name.Length > 50 || className.Length > 20 || !IsValidLogo(input.Image_path))
             {
-                // Log the error (logging mechanism not shown here)
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
+                return Fail(HttpStatusCode.BadRequest, "Enter a team name (50 characters at most) and a JPG, PNG, GIF or WebP logo of 2 MB at most.");
             }
+            if (db.Teams.Any(t => t.Tname == name && t.session_id == session.id))
+            {
+                return refuse(HttpStatusCode.Conflict, 3); // name already used in this session
+            }
+            var regNo = CurrentRegNo;
+            var student = db.Students.FirstOrDefault(s => s.reg_no == regNo);
+            if (student == null)
+            {
+                return refuse(HttpStatusCode.NotFound, 6); // the user is not a known student
+            }
+            var sport = db.SessionSports.FirstOrDefault(s => s.sports_id == input.sport_id && s.session_id == session.id);
+            if (sport == null)
+            {
+                return refuse(HttpStatusCode.NotFound, 7); // sport not offered in this session
+            }
+            var userId = CurrentUserId;
+            if (db.Teams.Any(t => t.captain_id == userId && t.session_id == session.id && t.sport_id == input.sport_id))
+            {
+                return refuse(HttpStatusCode.Conflict, 4); // already captain of a team in this sport
+            }
+            if (db.Teams.Count(t => t.session_id == session.id && t.sport_id == input.sport_id) >= sport.no_of_teams)
+            {
+                return refuse(HttpStatusCode.Conflict, 10); // all places are taken
+            }
+            var isSingle = input.TeamType == "SingleUser";
+            if (isSingle && IsAlreadyPlaying(student.reg_no, input.sport_id, session.id))
+            {
+                return Fail(HttpStatusCode.Conflict, "You already play in another team of this sport.");
+            }
+
+            var team = new Team
+            {
+                Tname = name,
+                className = className,
+                captain_id = userId,
+                session_id = session.id,
+                sport_id = input.sport_id,
+                image_path = input.Image_path,
+                teamStatus = 0, // always waits for approval
+                teamGender = student.gender
+            };
+            if (isSingle)
+            {
+                team.Players.Add(new Player { reg_no = student.reg_no });
+            }
+            db.Teams.Add(team);
+            db.SaveChanges();
+            return Success(new { team.teamid });
         }
-        //update team name , class name , image and status of team
+
+        private bool IsAlreadyPlaying(string regNo, int sportId, int sessionId)
+        {
+            return db.Players.Any(p => p.reg_no == regNo && p.Team.sport_id == sportId && p.Team.session_id == sessionId);
+        }
+
+        //update team name, class name and image; only managers can change the status
         [HttpPost]
-        public HttpResponseMessage updateTeam(int id, Team team)
+        public HttpResponseMessage updateTeam(int id, Team input)
         {
-            try
+            var team = db.Teams.FirstOrDefault(t => t.teamid == id);
+            if (team == null) return Fail(HttpStatusCode.NotFound, "Team not found.");
+            var isManager = CanManageTeam(team);
+            if (!isManager && team.captain_id != CurrentUserId) return Fail(HttpStatusCode.Forbidden, "You can only change your own team.");
+
+            var name = input == null ? "" : (input.Tname ?? "").Trim();
+            if (name.Length == 0 || name.Length > 50 || (input.className ?? "").Length > 20)
             {
-                var result = db.Teams.Where(t=> t.teamid == id).FirstOrDefault();
-                if (result == null)
+                return Fail(HttpStatusCode.BadRequest, "Enter a team name (50 characters at most).");
+            }
+            if (input.image_path != team.image_path && !IsValidLogo(input.image_path))
+            {
+                return Fail(HttpStatusCode.BadRequest, "Choose a JPG, PNG, GIF or WebP logo of 2 MB at most.");
+            }
+            if (db.Teams.Any(t => t.Tname == name && t.session_id == team.session_id && t.teamid != id))
+            {
+                return Fail(HttpStatusCode.Conflict, "Another team already has this name.");
+            }
+
+            team.Tname = name;
+            team.className = (input.className ?? "").Trim();
+            team.image_path = input.image_path;
+            if (isManager && input.teamStatus <= 1) team.teamStatus = input.teamStatus;
+            db.SaveChanges();
+            return Success("updated");
+        }
+
+        //teams of the sport run by the logged-in event manager in the current session
+        [HttpGet, Authorize(Roles = Staff)]
+        public HttpResponseMessage AllTeamsByEM()
+        {
+            var managed = ManagedSport();
+            if (managed == null) return Fail(HttpStatusCode.NotFound, "No sport assigned yet");
+            return Success(db.Teams
+                .Where(t => t.session_id == managed.session_id && t.sport_id == managed.sports_id)
+                .Select(t => new
                 {
-                    return Request.CreateResponse(HttpStatusCode.NotFound);
-                }
-                result.Tname = team.Tname;
-                result.className = team.className;
-                result.image_path = team.image_path;
-                result.teamStatus = team.teamStatus;
-                db.SaveChanges();
-                return Request.CreateResponse(HttpStatusCode.OK, "updated");
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-
-            }
+                    t.Tname,
+                    captainRegNo = t.User.registration_no,
+                    t.image_path,
+                    status = t.teamStatus,
+                    t.teamid,
+                    t.className
+                }).ToList());
         }
-       //return list of teams for specific sport that is assigned to the manager from latest session where role is "MOD" as well
-        [HttpGet]
-        public HttpResponseMessage AllTeamsByEM(string emRegNo)
+
+        //approve a team; its captain gets the captain role unless they already have a higher one
+        [HttpPost, Authorize(Roles = Staff)]
+        public HttpResponseMessage ApproveTeamById([FromBody] int teamid)
         {
-            try
-            {
-                var emUserId = db.Users
-                                 .Where(u => u.registration_no == emRegNo)
-                                 .Select(u => u.id)
-                                 .FirstOrDefault();
-                var latestSession = db.Sessions.OrderByDescending(s => s.start_date).FirstOrDefault();
+            var team = db.Teams.FirstOrDefault(t => t.teamid == teamid);
+            if (team == null) return Fail(HttpStatusCode.NotFound, "Team not found.");
+            if (!CanManageTeam(team)) return Fail(HttpStatusCode.Forbidden, "You do not manage this sport.");
 
-                if (emUserId == 0)
-                {
-                    return Request.CreateErrorResponse(HttpStatusCode.NotFound, "Event Manager not found.");
-                }
-
-                var teams = (from team in db.Teams
-                             join sessionSport in db.SessionSports on team.sport_id equals sessionSport.sports_id
-                             join captain in db.Users on team.captain_id equals captain.id
-                             where sessionSport.managed_by == emUserId && sessionSport.session_id == latestSession.id
-                             select new
-                             {
-                                 Tname = team.Tname,
-                                 captainRegNo = captain.registration_no,
-                                 image_path = team.image_path,
-                                 status = team.teamStatus,
-                                 teamid = team.teamid,
-                                 className = team.className
-                             }).Distinct();
-
-                var result = teams.ToList();
-
-                return Request.CreateResponse(HttpStatusCode.OK, result);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            if (team.User != null && team.User.role == "User") team.User.role = "Captain";
+            team.teamStatus = 1;
+            db.SaveChanges();
+            return Success("Team approved successfully.");
         }
-        //approve team status to 1 and change role of user to captain who applied for team if role is not captain
-        [HttpPost]
-        public HttpResponseMessage ApproveTeamById([FromBody]int teamid)
+
+        //number of teams allowed in the sport run by the logged-in event manager
+        [HttpGet, Authorize(Roles = Staff)]
+        public HttpResponseMessage allowedTeams()
         {
-            try{
-                   var team = db.Teams.FirstOrDefault(t => t.teamid == teamid);
-                    if (team == null)
-                    {
-                        return Request.CreateErrorResponse(HttpStatusCode.NotFound, "Team not found.");
-                    }
-
-                    // Get the captain of the team
-                    var captain = db.Users.FirstOrDefault(c => c.id == team.captain_id);
-
-                    // If the captain exists, update the role
-                    if (captain != null)
-                    {
-                        // Only update the captain role if it's not already set to "Captain"
-                        if (captain.role != "Captain")
-                        {
-                            captain.role = "Captain";
-                            db.Entry(captain).State = EntityState.Modified; // Mark as modified to update the role in DB
-                        }
-                    }
-
-                    // Approve the team by updating the teamStatus to 1 (approved)
-                    team.teamStatus = 1;
-
-                    // Save changes to the database
-                    db.SaveChanges();
-
-                    // Return success response
-                    return Request.CreateResponse(HttpStatusCode.OK, "Team approved successfully.");
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            var managed = ManagedSport();
+            return managed == null
+                ? Fail(HttpStatusCode.NotFound, "No sport assigned yet")
+                : Success(managed.no_of_teams);
         }
-        //return number of teams allowed for specific sport of current session
-        [HttpGet]
-        public HttpResponseMessage allowedTeams(int userId) 
-        {
-            try 
-            {
-                // Query to find the number of teams for the latest session of the specified sport
-                var query = (from ss in db.SessionSports
-                             join s in db.Sports on ss.sports_id equals s.id
-                             join ses in db.Sessions on ss.session_id equals ses.id
-                             where ss.managed_by == userId
-                             orderby ses.start_date descending
-                             select ss.no_of_teams).FirstOrDefault();
 
-                // If no result is found, return a 404 or appropriate response
-                if (query == null)
-                {
-                    return Request.CreateResponse(HttpStatusCode.NotFound, "No sessions found for the specified sport.");
-                }
-
-                // If a result is found, return the number of teams
-                return Request.CreateResponse(HttpStatusCode.OK, query);
-            }
-            catch (Exception ex) 
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError,ex.Message);
-            }
-        }
         //gets name and id of teams that are playing match for a fixture id
-        [HttpGet]
-        public HttpResponseMessage playingTeams(int fixtureId) 
+        [HttpGet, AllowAnonymous]
+        public HttpResponseMessage playingTeams(int fixtureId)
         {
-            try
+            var fixture = db.Fixtures.FirstOrDefault(f => f.id == fixtureId);
+            if (fixture == null) return Fail(HttpStatusCode.NotFound, "Match not found.");
+            return Success(new
             {
-                var fixture = db.Fixtures.Where(f => f.id == fixtureId).FirstOrDefault();
-
-                // Fetch team names for both teams
-                var team1name = db.Teams.Where(t1 => t1.teamid == fixture.team1_id).Select(t1 => new { t1.Tname, t1.teamid }).FirstOrDefault();
-                var team2name = db.Teams.Where(t2 => t2.teamid == fixture.team2_id).Select(t2 => new {t2.Tname, t2.teamid}).FirstOrDefault();
-
-                // Use DefaultIfEmpty to handle null values, setting a default value "No team" if the result is null
-                var result = new
-                {
-                    Team1 = team1name.Tname ?? "Team undecided",
-                    Team2 = team2name.Tname ?? "Team undecided",
-                    team1Id = team1name.teamid,
-                    team2Id = team2name.teamid
-                };
-
-                return Request.CreateResponse(HttpStatusCode.OK, result);
-            }
-            catch (Exception ex) 
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError,ex.Message);
-            }
+                Team1 = fixture.Team == null ? "Team undecided" : fixture.Team.Tname,
+                Team2 = fixture.Team1 == null ? "Team undecided" : fixture.Team1.Tname,
+                team1Id = fixture.team1_id,
+                team2Id = fixture.team2_id
+            });
         }
 
-        //get all teams of a user that he applied for in latest session
+        //teams the logged-in user applied with, newest first
         [HttpGet]
-        public HttpResponseMessage getUserAppliedTeams(int userId) 
+        public HttpResponseMessage getUserAppliedTeams()
         {
-            try 
-            {
-                var result = db.Teams
-                    .Where(p => p.captain_id == userId)
-                    .Join(db.Sports,
-                        team => team.sport_id,
-                        sport => sport.id,
-                        (team, sport) => new {
-                            Tname = team.Tname,
-                            teamStatus = team.teamStatus,
-                            image_path = team.image_path,
-                            className = team.className,
-                            sport = sport.game // Include sport name here
-                        })
-                    .ToList();
-                return Request.CreateResponse(HttpStatusCode.OK,result);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            var userId = CurrentUserId;
+            return Success(db.Teams.Where(t => t.captain_id == userId).OrderByDescending(t => t.teamid)
+                .Select(t => new { t.teamid, t.Tname, t.teamStatus, t.image_path, t.className, sport = t.Sport.game }).ToList());
         }
 
-        [HttpGet]
-        public HttpResponseMessage AllWinnerTeamsByEM(string emRegNo)
+        //ids of the teams that won a match in the sport run by the logged-in event manager
+        [HttpGet, Authorize(Roles = Staff)]
+        public HttpResponseMessage AllWinnerTeamsByEM()
         {
-            try
-            {
-                var emUserId = db.Users
-                                 .Where(u => u.registration_no == emRegNo)
-                                 .Select(u => u.id)
-                                 .FirstOrDefault();
-                var latestSession = db.Sessions.OrderByDescending(s => s.start_date).FirstOrDefault();
-
-                if (emUserId == 0)
-                {
-                    return Request.CreateErrorResponse(HttpStatusCode.NotFound, "Event Manager not found.");
-                }
-
-                var teams = (from team in db.Teams
-                             join sessionSport in db.SessionSports on team.sport_id equals sessionSport.sports_id
-                             join captain in db.Users on team.captain_id equals captain.id
-                             where sessionSport.managed_by == emUserId && sessionSport.session_id == latestSession.id
-                             select new
-                             {
-                                 Tname = team.Tname,
-                                 captainRegNo = captain.registration_no,
-                                 image_path = team.image_path,
-                                 status = team.teamStatus,
-                                 teamid = team.teamid,
-                                 className = team.className
-                             }).Distinct().ToList();
-                var ssp = db.SessionSports.Where(d => d.managed_by == emUserId && d.session_id==latestSession.id).FirstOrDefault();
-                var winners = db.Fixtures.Where(d=>d.sessionSport_id==ssp.id && d.winner_id!=null).Select(p=>p.winner_id);
-
-                return Request.CreateResponse(HttpStatusCode.OK, winners);
-            }
-            catch (Exception ex)
-            {
-                return Request.CreateErrorResponse(HttpStatusCode.InternalServerError, ex.Message);
-            }
+            var managed = ManagedSport();
+            if (managed == null) return Fail(HttpStatusCode.NotFound, "No sport assigned yet");
+            return Success(db.Fixtures.Where(f => f.sessionSport_id == managed.id && f.winner_id > 0)
+                .Select(f => f.winner_id).ToList());
         }
     }
 }
