@@ -9,7 +9,7 @@ namespace SportsWeek
         public static void Register(HttpConfiguration config)
         {
             // Only our own website may call the API from a browser (AllowedOrigins setting).
-            config.EnableCors(new EnableCorsAttribute(AppConfig.AllowedOrigins, headers: "*", methods: "*"));
+            config.EnableCors(new EnableCorsAttribute(AppConfig.AllowedOrigins, headers: "*", methods: "*") { SupportsCredentials = true });
 
             // Error details go to the server log, never to the caller.
             config.IncludeErrorDetailPolicy = IncludeErrorDetailPolicy.Never;

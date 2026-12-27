@@ -11,7 +11,7 @@ using SportsWeek.Models;
 
 namespace SportsWeek.Infrastructure
 {
-    /// <summary>Turns "Authorization: Bearer ..." into the logged-in user for this request.</summary>
+    /// <summary>Turns the login cookie into the logged-in user for this request.</summary>
     public class TokenAuthenticationHandler : DelegatingHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -20,10 +20,10 @@ namespace SportsWeek.Infrastructure
             var context = request.GetRequestContext();
             context.Principal = new ClaimsPrincipal(new ClaimsIdentity());
 
-            var header = request.Headers.Authorization;
-            if (header != null && header.Scheme == "Bearer")
+            var token = LoginCookie.Read(request);
+            if (token != null)
             {
-                var userId = TokenService.Validate(header.Parameter);
+                var userId = TokenService.Validate(token);
                 if (userId != null)
                 {
                     using (var db = SportsWeekdbEntities.Create())
@@ -32,7 +32,7 @@ namespace SportsWeek.Infrastructure
                             .Select(u => new { u.id, u.registration_no, u.role }).FirstOrDefault();
                         if (user != null)
                         {
-                            var identity = new ClaimsIdentity("Bearer");
+                            var identity = new ClaimsIdentity("LoginCookie");
                             identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, user.id.ToString()));
                             identity.AddClaim(new Claim(ClaimTypes.Name, user.registration_no ?? ""));
                             identity.AddClaim(new Claim(ClaimTypes.Role, user.role ?? ""));

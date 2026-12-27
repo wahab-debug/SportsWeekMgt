@@ -12,7 +12,7 @@ namespace SportsWeek.Infrastructure
     /// </summary>
     public static class TokenService
     {
-        private static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
+        public static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
         private static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         private static readonly byte[] Key = LoadKey();
         private const string Header = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}";

@@ -15,7 +15,7 @@ namespace SportsWeek.Controllers
         private static readonly string[] Roles = { "Admin", "Mod", "Captain", "User" };
         private const int MinPasswordLength = 8;
 
-        //check the password on the server and return a token for the next requests
+        //check the password on the server and set the login cookie for the next requests
         [HttpPost, AllowAnonymous]
         public HttpResponseMessage login(LoginDTO input)
         {
@@ -47,12 +47,14 @@ namespace SportsWeek.Controllers
                 db.SaveChanges();
             }
 
-            return Success(new { token = TokenService.Create(user.id), user.id, user.name, user.registration_no, user.role });
+            var response = Success(new { user.id, user.name, user.registration_no, user.role });
+            LoginCookie.Set(response, Request, TokenService.Create(user.id));
+            return response;
         }
 
         //return users of application
         [HttpGet, Authorize(Roles = AdminOnly)]
-        public HttpResponseMessage UserList()
+        public HttpResponseMessage UserList(string search = null, string role = null, int page = 1, int pageSize = 25)
         {
             return Success(db.Users.Select(u => new { u.id, u.name, u.registration_no, u.role }).ToList());
         }
