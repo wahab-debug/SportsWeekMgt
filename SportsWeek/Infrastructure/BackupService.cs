@@ -21,6 +21,8 @@ namespace SportsWeek.Infrastructure
     public static class BackupService
     {
         private const int FilesToKeep = 14;
+        // Reading everything may take longer than a normal query.
+        private const int TimeoutSeconds = 120;
         private static readonly TimeSpan Interval = TimeSpan.FromHours(24);
         private static readonly Regex FileName = new Regex(@"^backup-\d{8}-\d{6}\.zip$");
         private static readonly object Lock = new object();
@@ -127,7 +129,7 @@ namespace SportsWeek.Infrastructure
             var columnList = string.Join(", ", columns);
 
             if (hasIdentity) writer.WriteLine("SET IDENTITY_INSERT " + table + " ON;");
-            using (var command = new SqlCommand("SELECT " + columnList + " FROM " + table, connection, transaction))
+            using (var command = new SqlCommand("SELECT " + columnList + " FROM " + table, connection, transaction) { CommandTimeout = TimeoutSeconds })
             using (var reader = command.ExecuteReader())
             {
                 var row = new object[reader.FieldCount];
@@ -143,7 +145,7 @@ namespace SportsWeek.Infrastructure
 
         private static List<string> Strings(SqlConnection connection, SqlTransaction transaction, string sql, string table = null)
         {
-            using (var command = new SqlCommand(sql, connection, transaction))
+            using (var command = new SqlCommand(sql, connection, transaction) { CommandTimeout = TimeoutSeconds })
             {
                 if (table != null) command.Parameters.AddWithValue("@table", table);
                 using (var reader = command.ExecuteReader())

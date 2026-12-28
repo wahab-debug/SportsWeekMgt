@@ -14,6 +14,14 @@ namespace SportsWeek.Models
         /// <summary>Uses the SqlConnectionString setting when present, otherwise the one in Web.config.</summary>
         public static SportsWeekdbEntities Create()
         {
+            var db = Open();
+            // A query that waits longer is stopped, so a locked table cannot hold up all visitors.
+            db.Database.CommandTimeout = AppConfig.GetInt("DatabaseTimeoutSeconds", 15);
+            return db;
+        }
+
+        private static SportsWeekdbEntities Open()
+        {
             var sql = AppConfig.SqlConnectionString;
             if (sql == null)
             {

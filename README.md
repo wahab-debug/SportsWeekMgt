@@ -19,6 +19,7 @@ ASP.NET Web API 5.3 on .NET Framework 4.7.2, Entity Framework 6 (database first)
    | `AllowedOrigins` | `SPORTSWEEK_AllowedOrigins` | Only when the website runs at another address than the API: that address, comma separated. |
    | `RequestsPerMinute` | `SPORTSWEEK_RequestsPerMinute` | Requests one address may send per minute. Default 600. |
    | `LoginsPerMinute` | `SPORTSWEEK_LoginsPerMinute` | Logins and registrations one address may send per minute. Default 30. |
+   | `DatabaseTimeoutSeconds` | `SPORTSWEEK_DatabaseTimeoutSeconds` | A database query that takes longer is stopped. Default 15. |
 
 3. **Start** – open `SportsWeek.sln` in Visual Studio 2022 and press F5.
 4. **First admin** – register on the website, then run once:

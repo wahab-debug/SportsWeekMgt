@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Data.SqlClient;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -51,8 +52,7 @@ namespace SportsWeek.Infrastructure
             entry["action"] = what;
             if (exception != null)
             {
-                // The innermost exception says what really went wrong; the outer ones only wrap it.
-                var cause = exception.GetBaseException();
+                var cause = CauseOf(exception);
                 entry["error"] = cause.GetType().Name + ": " + cause.Message;
                 entry["detail"] = exception.ToString();
             }
@@ -64,6 +64,16 @@ namespace SportsWeek.Infrastructure
             var entry = Entry("info", "event");
             entry["action"] = what;
             Write(entry, ErrorLimit);
+        }
+
+        /// <summary>The database error when there is one, otherwise the innermost exception; the outer ones only wrap it.</summary>
+        private static Exception CauseOf(Exception exception)
+        {
+            for (var e = exception; e != null; e = e.InnerException)
+            {
+                if (e is SqlException) return e;
+            }
+            return exception.GetBaseException();
         }
 
         private static JObject Entry(string level, string kind)
