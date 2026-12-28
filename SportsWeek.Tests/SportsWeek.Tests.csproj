@@ -18,6 +18,7 @@
     <Compile Include="..\SportsWeek\Infrastructure\AppConfig.cs" LinkBase="Linked" />
     <Compile Include="..\SportsWeek\Infrastructure\CricketRules.cs" LinkBase="Linked" />
     <Compile Include="..\SportsWeek\Infrastructure\ImageStore.cs" LinkBase="Linked" />
+    <Compile Include="..\SportsWeek\Infrastructure\Log.cs" LinkBase="Linked" />
     <Compile Include="..\SportsWeek\Infrastructure\LoginThrottle.cs" LinkBase="Linked" />
     <Compile Include="..\SportsWeek\Infrastructure\MatchRules.cs" LinkBase="Linked" />
     <Compile Include="..\SportsWeek\Infrastructure\PasswordHasher.cs" LinkBase="Linked" />

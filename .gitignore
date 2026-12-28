@@ -366,3 +366,6 @@ Secrets.config
 
 # Database backups made by the server
 SportsWeek/App_Data/backups/
+
+# Log files made by the server
+SportsWeek/App_Data/logs/

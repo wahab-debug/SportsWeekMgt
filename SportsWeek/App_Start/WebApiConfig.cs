@@ -1,5 +1,6 @@
 ﻿using System.Web.Http;
 using System.Web.Http.Cors;
+using System.Web.Http.ExceptionHandling;
 using SportsWeek.Infrastructure;
 
 namespace SportsWeek
@@ -13,7 +14,9 @@ namespace SportsWeek
 
             // Error details go to the server log, never to the caller.
             config.IncludeErrorDetailPolicy = IncludeErrorDetailPolicy.Never;
-            config.MessageHandlers.Add(new SafeErrorHandler());
+            config.MessageHandlers.Add(new RequestLogHandler());
+            config.Services.Add(typeof(IExceptionLogger), new ControllerErrorLogger());
+            config.Services.Replace(typeof(IExceptionHandler), new ControllerErrorHandler());
 
             config.MessageHandlers.Add(new RateLimitHandler());
             config.MessageHandlers.Add(new GzipHandler());

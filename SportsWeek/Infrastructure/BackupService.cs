@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
-using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -62,7 +61,7 @@ namespace SportsWeek.Infrastructure
             catch (Exception ex)
             {
                 // An error in a timer would stop the whole site.
-                Trace.TraceError("Automatic backup failed: {0}", ex);
+                Log.Error("Automatic backup", ex);
             }
         }
 
@@ -89,6 +88,7 @@ namespace SportsWeek.Infrastructure
                     File.Delete(unfinished);
                 }
                 foreach (var old in List().Skip(FilesToKeep)) old.Delete();
+                Log.Info("Backup created");
                 return name;
             }
         }

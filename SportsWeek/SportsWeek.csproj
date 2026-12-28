@@ -218,6 +218,8 @@
     <Compile Include="Infrastructure\ReadCache.cs" />
     <Compile Include="Infrastructure\RateLimit.cs" />
     <Compile Include="Infrastructure\RateLimiter.cs" />
+    <Compile Include="Infrastructure\Log.cs" />
+    <Compile Include="Infrastructure\RequestLog.cs" />
     <Compile Include="Infrastructure\LoginCookie.cs" />
     <Compile Include="Infrastructure\Compression.cs" />
     <Compile Include="Infrastructure\BackupService.cs" />

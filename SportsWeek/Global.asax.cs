@@ -27,6 +27,7 @@ namespace SportsWeek
             GlobalConfiguration.Configuration.Formatters
                 .Remove(GlobalConfiguration.Configuration.Formatters.XmlFormatter);
             Infrastructure.BackupService.Start();
+            Infrastructure.Log.Info("Server started");
         }
     }
 }

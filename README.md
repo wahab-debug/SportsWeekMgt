@@ -66,6 +66,12 @@ To hash all of them at once, call `POST api/user/hashOldPasswords` as an admin. 
 
 A knock-out match that ends level needs the winner of the tie-break.
 
+## Log
+
+The server writes one JSON line per request, error and backup to `App_Data/logs`, one file per day (UTC), and keeps
+14 days. Visitors only see an error number, such as `(Error 1a2b3c4d)`: search the log for it to find the cause.
+Never log request contents: they can hold passwords and registration numbers.
+
 ## Cache
 
 Actions marked `[CachedRead]` are kept in memory for one minute. Any change made through the API empties the cache.

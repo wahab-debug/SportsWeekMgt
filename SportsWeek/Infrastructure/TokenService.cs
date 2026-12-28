@@ -30,7 +30,7 @@ namespace SportsWeek.Infrastructure
             }
 
             // Nothing configured: use a random key. Safe, but everyone is logged out when the app restarts.
-            System.Diagnostics.Trace.TraceWarning("JwtSecret is not set; using a temporary key.");
+            Log.Info("JwtSecret is not set: everyone is logged out when the server restarts");
             var key = new byte[64];
             using (var rng = RandomNumberGenerator.Create())
             {

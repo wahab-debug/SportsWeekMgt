@@ -1,8 +1,5 @@
-﻿using System.Diagnostics;
-using System.Linq;
-using System.Net;
+﻿using System.Linq;
 using System.Net.Http;
-using System.Net.Http.Formatting;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,24 +39,6 @@ namespace SportsWeek.Infrastructure
                 }
             }
             return base.SendAsync(request, cancellationToken);
-        }
-    }
-
-    /// <summary>Logs the details of server errors and sends the caller a neutral message instead.</summary>
-    public class SafeErrorHandler : DelegatingHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var response = await base.SendAsync(request, cancellationToken);
-            if (response.StatusCode == HttpStatusCode.InternalServerError)
-            {
-                var detail = response.Content == null ? "" : await response.Content.ReadAsStringAsync();
-                Trace.TraceError("{0} {1} failed: {2}", request.Method, request.RequestUri.AbsolutePath, detail);
-                // Only the body is replaced: the CORS headers are needed for the browser to show the message.
-                response.Content = new ObjectContent<object>(
-                    new { Message = "Something went wrong on the server. Please try again." }, new JsonMediaTypeFormatter());
-            }
-            return response;
         }
     }
 }
