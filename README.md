@@ -84,4 +84,9 @@ Never use it on an action whose answer depends on who asks.
 ## Tests
 
 `dotnet test SportsWeek.Tests` checks the cricket and tournament rules, passwords, tokens and image checks.
-GitHub Actions builds the API and runs them on every push.
+
+`SportsWeek.IntegrationTests/run.ps1` tests the whole API over HTTP: login and roles, a football match, a cricket
+knock-out, cache, backup and private files. It publishes the API to a temporary folder and starts it with IIS Express on
+its own LocalDB database, so your data is not touched.
+
+GitHub Actions builds the API and runs both on every push.

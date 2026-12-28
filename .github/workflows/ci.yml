@@ -20,3 +20,6 @@ jobs:
         run: msbuild SportsWeek/SportsWeek.csproj /p:Configuration=Release /p:VisualStudioVersion=17.0 /v:m
       - name: Test
         run: dotnet test SportsWeek.Tests
+      - name: Integration tests
+        shell: powershell
+        run: SportsWeek.IntegrationTests/run.ps1
