@@ -23,6 +23,7 @@
     <Compile Include="..\SportsWeek\Infrastructure\MatchRules.cs" LinkBase="Linked" />
     <Compile Include="..\SportsWeek\Infrastructure\PasswordHasher.cs" LinkBase="Linked" />
     <Compile Include="..\SportsWeek\Infrastructure\RateLimiter.cs" LinkBase="Linked" />
+    <Compile Include="..\SportsWeek\Infrastructure\RequestReport.cs" LinkBase="Linked" />
     <Compile Include="..\SportsWeek\Infrastructure\SqlScript.cs" LinkBase="Linked" />
     <Compile Include="..\SportsWeek\Infrastructure\TokenService.cs" LinkBase="Linked" />
   </ItemGroup>

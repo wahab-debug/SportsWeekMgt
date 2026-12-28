@@ -205,6 +205,7 @@
     <Compile Include="Controllers\ScoringController.cs" />
     <Compile Include="Controllers\SessionController.cs" />
     <Compile Include="Controllers\BackupController.cs" />
+    <Compile Include="Controllers\MonitorController.cs" />
     <Compile Include="Controllers\SportsApiController.cs" />
     <Compile Include="Controllers\TeamController.cs" />
     <Compile Include="Controllers\TopPerformerController.cs" />
@@ -220,6 +221,7 @@
     <Compile Include="Infrastructure\RateLimiter.cs" />
     <Compile Include="Infrastructure\Log.cs" />
     <Compile Include="Infrastructure\RequestLog.cs" />
+    <Compile Include="Infrastructure\RequestReport.cs" />
     <Compile Include="Infrastructure\LoginCookie.cs" />
     <Compile Include="Infrastructure\Compression.cs" />
     <Compile Include="Infrastructure\BackupService.cs" />

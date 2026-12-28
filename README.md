@@ -73,6 +73,9 @@ The server writes one JSON line per request, error and backup to `App_Data/logs`
 14 days. Visitors only see an error number, such as `(Error 1a2b3c4d)`: search the log for it to find the cause.
 Never log request contents: they can hold passwords and registration numbers.
 
+`GET api/monitor/summary?hours=24` (admins only) works out p50, p95 and the slowest time of each action from these files.
+It is the time inside the server, without the network. The website shows it on the **Monitoring** page.
+
 ## Cache
 
 Actions marked `[CachedRead]` are kept in memory for one minute. Any change made through the API empties the cache.
