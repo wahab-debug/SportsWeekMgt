@@ -39,11 +39,13 @@ namespace SportsWeek.Infrastructure
     /// <summary>
     /// Serves the files of the website when it is published in the same folder as the API: the Brotli copy
     /// made by the website build when there is one, and a browser cache time that fits the file.
+    /// Never sends the backups, the logs or the program itself.
     /// </summary>
     public class WebsiteFilesModule : IHttpModule
     {
         // Angular puts a hash of the contents in these names, so a file never changes under the same name.
         private static readonly Regex Hashed = new Regex(@"^/(media/)?[\w.-]+-[A-Z0-9]{8}\.(js|css|woff2?)$");
+        private static readonly Regex Private = new Regex(@"^/+(App_Data|bin)([/\\]|$)", RegexOptions.IgnoreCase);
         private static readonly Regex Website = new Regex(@"^/((media/)?[\w-]+(\.[\w-]+)*\.(js|css|woff2?)|index\.html)$");
 
         public void Init(HttpApplication application)
@@ -54,6 +56,13 @@ namespace SportsWeek.Infrastructure
         private static void Serve(HttpContext context)
         {
             var path = context.Request.Path;
+            if (Private.IsMatch(path))
+            {
+                // IIS refuses these folders too, but the backups must not depend on the settings of a host.
+                context.Response.StatusCode = 404;
+                context.ApplicationInstance.CompleteRequest();
+                return;
+            }
             if (context.Request.HttpMethod != "GET" || !Website.IsMatch(path)) return;
             var file = context.Server.MapPath("~" + path);
             if (!File.Exists(file)) return;
